@@ -4,6 +4,13 @@
 
 一个零依赖的本地 Web 工具：别人（或你自己）回答一份关于说话习惯、性格、关系与边界的问题，再接入任意一个支持的 AI API，就能得到一份高保真的人格系统提示词。完整版、轻量版、语感样例、JSON 一次给全，可复制、可下载，也能直接贴进 AstrBot 的「人格」里。
 
+## 下载
+
+- **发布页（Releases）**：[github.com/God-ATian/persona-mirror/releases/latest](https://github.com/God-ATian/persona-mirror/releases/latest)
+- **单文件版（推荐先试）**：[soulprint-standalone-v1.4.0.html](https://github.com/God-ATian/persona-mirror/releases/download/v1.4.0/soulprint-standalone-v1.4.0.html) · 约 268 KB，下载后双击用浏览器打开；声音采样建议走 localhost 或上传已有音频。
+- **完整离线包**：[persona-mirror-v1.4.0.zip](https://github.com/God-ATian/persona-mirror/releases/download/v1.4.0/persona-mirror-v1.4.0.zip) · 含源码、启动脚本、单文件版、测试与截图，解压后双击「启动.cmd」。
+- **源码包**：Releases 页同时提供 GitHub 自动生成的 Source code (zip / tar.gz)。
+
 ![落地页](screenshots/landing-desktop.png)
 
 <sub>截图使用 E2E 测试里的 mock 上游生成，示例人物「陆知行」为演示数据，不代表真实模型输出效果。</sub>
