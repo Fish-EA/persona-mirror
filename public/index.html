@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="回答一份问卷，让 AI 把你真实的说话习惯、性格和边界，提炼成一份可直接使用的人格提示词。">
+  <meta name="theme-color" content="#f1ebdf">
+  <title>人格拓印机 · SOULPRINT</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#app">跳到主要内容</a>
+  <div id="app" class="app"></div>
+
+  <div id="scrim" class="scrim" hidden></div>
+  <aside id="engine-drawer" class="drawer" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="engine-title" inert>
+    <div class="drawer-head">
+      <div>
+        <p class="kicker">ENGINE BAY</p>
+        <h2 id="engine-title">接入 AI 引擎</h2>
+      </div>
+      <button type="button" class="icon-btn" id="engine-close" aria-label="关闭引擎设置">×</button>
+    </div>
+
+    <div class="drawer-body">
+      <div id="managed-note" class="managed-note" hidden>
+        <span class="status-dot"></span>
+        <div>
+          <strong>本站已托管 AI 引擎</strong>
+          <p id="managed-note-text">直接答题即可，生成时由站点后端调用模型，你不需要填写密钥。</p>
+        </div>
+      </div>
+
+      <div id="engine-fields">
+        <div class="field">
+          <label for="ai-preset">服务商预设 <span class="field-note">仅自动填入地址和示例模型</span></label>
+          <select id="ai-preset" autocomplete="off"></select>
+        </div>
+        <div class="field">
+          <label for="ai-format">接口类型</label>
+          <select id="ai-format" autocomplete="off">
+            <option value="openai">OpenAI 兼容 · /chat/completions</option>
+            <option value="anthropic">Anthropic · /v1/messages</option>
+            <option value="gemini">Google Gemini · generateContent</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ai-base">Base URL <span class="field-note">填到 /v1 或兼容路径为止</span></label>
+          <input id="ai-base" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com/v1">
+        </div>
+        <div class="field">
+          <label for="ai-key">API Key <span class="field-note">只存在当前标签页，关闭即清空</span></label>
+          <div class="key-wrap">
+            <input id="ai-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…（本地模型可留空）">
+            <button type="button" id="ai-key-toggle" class="key-toggle" aria-label="显示或隐藏密钥">显示</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ai-model">模型名称 <span class="field-note">以服务商实际可用的模型 ID 为准</span></label>
+          <input id="ai-model" type="text" spellcheck="false" autocomplete="off" placeholder="deepseek-chat">
+        </div>
+        <details class="advanced">
+          <summary>高级参数</summary>
+          <div class="field range-field">
+            <label for="ai-temp">创造性 temperature <output id="ai-temp-val" for="ai-temp">0.70</output></label>
+            <input id="ai-temp" type="range" min="0" max="1" step="0.05" value="0.7">
+            <div class="range-legend"><span>更稳定</span><span>更灵活</span></div>
+          </div>
+          <div class="field">
+            <label for="ai-max">最大输出 tokens</label>
+            <input id="ai-max" type="number" min="256" max="32768" step="256" value="6144">
+          </div>
+        </details>
+      </div>
+
+      <div id="engine-test-status" class="test-status" role="status" hidden></div>
+      <p class="drawer-privacy">密钥不会写入答卷、长期存储或服务器日志。生成的答卷内容只会发送给你在这里配置的 AI 服务。若浏览器直连被跨域策略拦截，请用项目自带的 <code>server.mjs</code> 启动。</p>
+    </div>
+
+    <div class="drawer-foot">
+      <button type="button" id="ai-test" class="btn ghost small">测试连接</button>
+      <button type="button" id="ai-save" class="btn primary small">保存并关闭</button>
+    </div>
+  </aside>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./questions.js"></script>
+  <script src="./engine.js"></script>
+  <script src="./voice-studio.js"></script>
+  <script src="./zip.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

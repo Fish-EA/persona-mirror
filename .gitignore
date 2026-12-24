@@ -1,0 +1,19 @@
+# dependencies (the project intentionally has none)
+node_modules/
+
+# logs / OS junk / editor state
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# local secrets, if someone adds them while hacking
+.env
+.env.*
+*.pem
+
+# python caches (optional ATiLink integration helpers use Python)
+__pycache__/
+*.pyc
