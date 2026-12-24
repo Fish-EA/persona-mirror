@@ -743,10 +743,12 @@ textarea.text-control { resize: vertical; min-height: 92px; }
 .voice-saved span { font-family: var(--mono); font-size: 10px; line-height: 1.65; overflow-wrap: anywhere; color: #2b5f48; }
 .voice-saved .btn.ghost { border-color: var(--green); color: #1c513a; background: rgba(255, 255, 255, 0.35); }
 
-/* Embedded inside ATiLink toolbox iframe: only the studio itself */
-.embed-voice .topbar, .embed-voice .site-footer { display: none; }
-.embed-voice .voice-main { max-width: 1240px; padding-top: 20px; padding-bottom: 40px; }
-.embed-voice .voice-head h1 { font-size: clamp(38px, 5vw, 58px); }
+/* Embedded inside ATiLink toolbox iframe */
+.embed-tool .topbar, .embed-tool .site-footer { display: none; }
+.embed-voice .voice-main, .embed-persona .voice-main { max-width: 1240px; padding-top: 20px; padding-bottom: 40px; }
+.embed-voice .voice-head h1, .embed-persona .voice-head h1 { font-size: clamp(38px, 5vw, 58px); }
+.embed-persona .landing-main { padding-top: 28px; }
+.embed-persona .review-main { padding-top: 34px; }
 
 @media (max-width: 1020px) {
   .voice-grid { grid-template-columns: 240px minmax(0, 1fr); gap: 20px; }

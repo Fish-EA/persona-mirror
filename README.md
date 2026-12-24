@@ -18,7 +18,7 @@
 - **可插拔 AI 引擎**：OpenAI 兼容接口（DeepSeek、OpenAI、通义千问兼容模式、Kimi、智谱 GLM、SiliconFlow、OpenRouter、Ollama、LM Studio、vLLM 等）、Anthropic 原生协议、Google Gemini 原生协议。可填任意 Base URL、模型名、API Key，并带「测试连接」。
 - **完整结果交付**：完整人设词、轻量版、3–4 条仿写语感样本、JSON；一键复制，下载 Markdown / TXT / JSON。
 - **可选声音采样室（v1.2 新增）**：给有条件录很多段语音的人。28 道录音题（20 段照读稿 + 8 个自由说话题），也可以上传已有音频。浏览器里直接录、自动转成 24 kHz 单声道 16-bit WAV、本地保存，最后一键导出 ZIP 样本包（音频 + manifest.json + 使用说明），交给支持声音克隆的 AI 工具或服务。
-- **已适配 ATiLink-百宝箱**：百宝箱左侧新增「声音采样」。在 ATiLink 控制台里直接录音/上传/试听/删除，导出的 ZIP 由 ATiLink 本地服务直接存到 `state/voice_packs`，并提供「打开所在文件夹」，绕开 WebView2 默认禁止浏览器下载的问题；不依赖 Node 服务。
+- **已完整集成 ATiLink-百宝箱**：百宝箱左侧新增「人格拓印机」。问卷、AI 生成、结果复制/下载、可选声音采样全部在 ATiLink 控制台内完成；生成直接复用左侧「模型」已配置的服务商与 API Key，不需要再填 Key；声音 ZIP 由 ATiLink 本地服务保存到 `state/voice_packs`。
 - **做题体验**：进度条、章节导航、自动保存、刷新不丢答卷、必答校验、手机适配（390px 无横向滚动）。
 - **两种部署形态**：
   1. 带 `server.mjs` 的本地服务 / 可托管站点（推荐，无跨域烦恼，支持站点统一托管 API Key）；
@@ -31,7 +31,7 @@
 
 ![声音采样室](screenshots/voice-desktop.png)
 
-![ATiLink 百宝箱里的声音采样](screenshots/atilink-voice-desktop.png)
+![ATiLink 百宝箱里的人格拓印机](screenshots/atilink-persona-result.png)
 
 ## 快速开始
 
@@ -109,9 +109,14 @@ node build.mjs
 
 在首页「想把声音也一起拓下来？」点「进入声音采样室」。这个模块完全可选，不录声音也能正常生成人格词。
 
-**在 ATiLink-百宝箱里使用**
+**在 ATiLink-百宝箱里使用（完整工具，含声音采样）**
 
-ATiLink 已集成独立入口：启动 ATiLink 控制台 → 左侧「百宝箱」→「声音采样」。嵌入式页面通过 `http://127.0.0.1:8787/toolbox/voice/?embed=voice` 加载（同源 iframe，带 `allow="microphone"`），音频仍然只存在浏览器本地；「导出样本包 ZIP」会调用 ATiLink 的 `/api/toolbox/voice/save`，把 ZIP 直接保存到 ATiLink 安装目录下的 `state\voice_packs`，页面显示保存后的完整路径，点「打开所在文件夹」即可在资源管理器里看到（`/api/toolbox/voice/opendir`）。不需要运行 `server.mjs`，也不依赖浏览器下载。第一次录音时 WebView2 会弹出麦克风授权，点允许即可；如果之前误点了阻止，到 Windows 麦克风隐私设置或 WebView2 站点权限里恢复。
+启动 ATiLink 控制台 → 左侧「百宝箱」→「人格拓印机」。整个问卷、AI 生成、结果页和可选声音采样室通过 `http://127.0.0.1:8787/toolbox/persona/?embed=persona` 嵌入（同源 iframe，带 `allow="microphone"`）：
+
+- 问卷生成复用 ATiLink 左侧「模型」里已经配置的服务商、Base URL、模型与 API Key；前端只从 `/api/toolbox/persona/info` 读取「是否可用 + 模型名」，不接触密钥。生成请求走 `/api/toolbox/persona/chat`，不写入 ATiLink 聊天记录/会话，只在 `state/usage.jsonl` 记录一次用量。
+- 结果页的「复制人设词 / 下载 Markdown / TXT / JSON」在 WebView2 里可用；ATiLink 已打开 pywebview 的 `ALLOW_DOWNLOADS`，下载会弹系统「另存为」对话框。
+- 声音采样室在同一页面内：导出的 ZIP 调用 `/api/toolbox/voice/save` 直接保存到 ATiLink 安装目录下的 `state\voice_packs`，页面显示完整路径，并可用「打开所在文件夹」。第一次录音 WebView2 会弹出麦克风授权，点允许即可。
+- 不需要运行 `server.mjs`，也不需要 Node；ATiLink 的 Python 服务负责静态页面、模型转发和声音样本保存。
 
 **它能做什么**
 
@@ -224,7 +229,7 @@ node tests/standalone-e2e.cjs
 - **server.test.cjs**：启动真实子进程服务；静态托管（含新增的 `questions.js`）与路径穿越拒绝；`/api/health`；OpenAI / Anthropic / Gemini 三种上游实际请求形状；`temperature`/`max_tokens` 不被支持时的自动降级重试；上游 401 错误透传；站点托管模式下服务端 Key 覆盖客户端配置且不出现在健康检查/日志中。
 - **e2e.cjs**：无头 Edge 真实操作 UI —— 落地页、引擎抽屉与测试连接、必答校验、速写版 52 题跨 7 章全部作答（除称呼外只有点选）、自动保存、审阅与风格切换、生成中页面、结果页四个 Tab、复制反馈、Markdown 下载并校验内容、刷新恢复结果、390px 手机端无横向溢出、基本无障碍标签、Key 不泄漏、传给上游的提示词包含元提示词 + 答卷 + 所选风格。
 - **voice-e2e.cjs**：无头 Edge 开启假麦克风 —— 落地页入口、声音采样室 28 题、上传真实合成 WAV 并确认自动转 24 kHz 单声道 WAV 及统计计算、录音 2 秒并停止保存、自动跳到下一个未录题目、导出 ZIP 并逐条解析 `audio/01.wav` / `audio/02.wav` / `manifest.json` / `使用说明.txt`、刷新从 IndexedDB 恢复并挂载 blob 试听地址、删除样本后刷新确认已从数据库移除、390px 手机端无横向溢出。
-- **atilink-e2e.cjs**：在备用端口启动 ATiLink `panel/server.py` 的真实 Handler，打开真实 `index.html`，点侧栏「百宝箱」→「声音采样」，确认同源 embedded iframe 加载 28 题且隐藏独立版顶栏；在 iframe 内用假麦克风录音 2 秒并转 WAV；点导出走 `/api/toolbox/voice/save` 直接写入 `ATiLink/state/voice_packs`，解析落盘 ZIP 校验 manifest/音频/说明；确认未授权访问返回 401、iframe 内无未捕获异常。
+- **atilink-e2e.cjs**：启动 mock 模型与 ATiLink 真实 `panel/server.py` Handler（测试时用临时配置重定向 `llm.CONF`，不碰真实 Key/会话），打开真实面板 HTML：百宝箱 →「人格拓印机」iframe 加载完整落地页并检测到 ATiLink 模型；完成速写版 52 题 → 审阅显示「使用 ATiLink 当前模型」→ 生成端到端拿到人设词、校验用量记录；随后在同一 iframe 里进声音采样室、假麦克风录音 2 秒、导出 ZIP 到 `state/voice_packs` 并解析校验；同时验证未授权 401 与嵌入页无异常。
 - **standalone-e2e.cjs**：`file://` 打开单文件版，确认不依赖代理、浏览器直连（CORS mock）测试连接成功、完整生成并渲染结果。
 
 > 测试用 mock 模型返回固定示例，不代表真实模型的写作质量；真实效果取决于你选的模型和答卷质量。没有真实 API Key 也能跑完全部测试。

@@ -47,15 +47,24 @@
     lastFocusBeforeDrawer: null,
     voice: { speaker: "", activePrompt: 0, clips: [], dbAvailable: true, lastSaved: null },
     embed: "",
+    embedToken: "",
+    chatEndpoint: "/api/chat",
+    embedEngine: null,
   };
 
   try {
     const _embed = new URLSearchParams(location.search).get("embed") || "";
-    if (_embed === "voice") {
-      state.embed = "voice";
-      state.screen = "voice";
-      document.documentElement.classList.add("embed-voice");
-      document.body.classList.add("embed-voice");
+    if (_embed === "voice" || _embed === "persona") {
+      state.embed = _embed;
+      state.embedToken = new URLSearchParams(location.search).get("token") || "";
+      document.documentElement.classList.add("embed-tool", "embed-" + _embed);
+      document.body.classList.add("embed-tool", "embed-" + _embed);
+      if (_embed === "voice") {
+        state.screen = "voice";
+      } else {
+        state.proxy = true;
+        state.chatEndpoint = "/api/toolbox/persona/chat";
+      }
     }
   } catch (e) { /* ignore */ }
 
@@ -511,9 +520,23 @@
   // Review
   // ---------------------------------------------------------------------------
   function engineSummaryHtml() {
-    const ready = state.managed || E.isEngineConfigured(state.ai);
+    const ready = engineReady();
     let title = "";
     let sub = "";
+    if (state.embed === "persona") {
+      const en = state.embedEngine || {};
+      if (ready) {
+        title = "使用 ATiLink 当前模型 · " + (en.model || state.ai.model || "");
+        sub = "直接复用左侧「模型」里配置的服务商与 API Key，不用在这里再填；生成不写入聊天记录";
+      } else {
+        title = "ATiLink 还没有配置模型";
+        sub = en.error || "请先到 ATiLink 左侧「模型」里选择服务商并填写 API Key，再回来生成";
+      }
+      return '<section class="engine-summary' + (ready ? " ready" : " missing") + '">' +
+        '<div class="engine-summary-main"><span class="status-dot" aria-hidden="true"></span><div><strong>' + esc(title) + '</strong><p>' + esc(sub) + "</p></div></div>" +
+        (ready ? "" : '<button type="button" class="btn ghost small" data-action="embed-model-help">怎么配置？</button>') +
+      "</section>";
+    }
     if (state.managed) {
       title = "站点托管引擎";
       sub = "模型：" + (state.ai.model || "托管") + " · 密钥保存在服务端，你不需要填写";
@@ -537,7 +560,7 @@
 
   function reviewHtml() {
     const validation = E.validateForGeneration(state.mode, state.answers);
-    const ready = state.managed || E.isEngineConfigured(state.ai);
+    const ready = engineReady();
     const pct = Math.round(validation.answered / Math.max(1, validation.total) * 100);
     const portraitCards = Object.values(E.PORTRAIT_MODES).map(function (m) {
       const active = state.portrait === m.id;
@@ -553,7 +576,9 @@
     if (!validation.ok) {
       primary = '<button type="button" class="btn primary large" disabled>还差一点，补完就能生成</button>';
     } else if (!ready) {
-      primary = '<button type="button" class="btn primary large" data-action="open-engine">先接入 AI 引擎 →</button>';
+      primary = state.embed === "persona"
+        ? '<button type="button" class="btn primary large" data-action="embed-model-help">去 ATiLink 配置模型</button>'
+        : '<button type="button" class="btn primary large" data-action="open-engine">先接入 AI 引擎 →</button>';
     } else {
       primary = '<button type="button" class="btn primary large" data-action="generate">生成人格提示词 →</button>';
     }
@@ -789,6 +814,7 @@
   // AI calls
   // ---------------------------------------------------------------------------
   function engineReady() {
+    if (state.embed === "persona") return !!(state.embedEngine && state.embedEngine.configured);
     return state.managed || E.isEngineConfigured(state.ai);
   }
   function normalizeAiError(err) {
@@ -857,7 +883,7 @@
     const options = opts || {};
     if (state.proxy) {
       const payload = { messages: messages, options: options };
-      if (!state.managed) {
+      if (!state.managed && state.embed !== "persona") {
         payload.config = {
           format: state.ai.format,
           baseUrl: state.ai.baseUrl,
@@ -865,9 +891,11 @@
           apiKey: state.ai.apiKey,
         };
       }
+      let endpoint = state.embed === "persona" ? state.chatEndpoint : "/api/chat";
+      if (state.embed === "persona" && state.embedToken) endpoint += "?token=" + encodeURIComponent(state.embedToken);
       let out;
       try {
-        out = await fetchJsonWithTimeout("/api/chat", {
+        out = await fetchJsonWithTimeout(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -882,7 +910,7 @@
         throw new Error("本地服务返回了无法解析的内容（HTTP " + out.res.status + "）。请确认是用 server.mjs 启动的。");
       }
       if (!data.ok) {
-        throw new Error((data.error && data.error.message) || "AI 请求失败（HTTP " + out.res.status + "）");
+        throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || "AI 请求失败（HTTP " + out.res.status + "）");
       }
       if (typeof data.text !== "string" || !data.text.trim()) throw new Error("AI 服务返回了空内容，请重试。");
       return data.text;
@@ -1115,7 +1143,7 @@
       '<main class="voice-main">' +
         '<header class="voice-head"><div class="voice-head-copy"><p class="kicker">OPTIONAL · VOICE IMPRINT</p><h1>声音采样室</h1>' +
           '<p class="lede">录很多段不同情绪、不同节奏的语音，交给声音克隆 AI 复刻音色。音频只在这台设备的浏览器里处理与保存，不会上传服务器；需要时导出一个 ZIP 样本包带走。</p>' +
-          (state.embed === "voice" ? '<p class="embed-permission-hint">第一次点「开始录音」时，请在 WebView2 的麦克风授权提示里点「允许」。如果之前误点过「阻止」，可到 Windows「隐私和安全性 → 麦克风」里允许桌面应用访问，并确认系统里有可用的麦克风。</p>' : "") +
+          ((state.embed === "voice" || state.embed === "persona") ? '<p class="embed-permission-hint">第一次点「开始录音」时，请在 WebView2 的麦克风授权提示里点「允许」。如果之前误点过「阻止」，可到 Windows「隐私和安全性 → 麦克风」里允许桌面应用访问，并确认系统里有可用的麦克风。</p>' : "") +
           "</div>" +
           '<label class="speaker-field"><span>样本署名 <small>写进文件名和 manifest，可留空</small></span><input id="voice-speaker" type="text" maxlength="40" value="' + esc(speaker) + '" placeholder="例如：阿奈" autocomplete="off"></label>' +
         '</header>' +
@@ -1483,7 +1511,7 @@
       const zipBytes = Z.makeZip(files, now);
       const stamp = now.getFullYear() + String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0") + "-" + String(now.getHours()).padStart(2, "0") + String(now.getMinutes()).padStart(2, "0");
       const zipFile = "声音样本-" + safeFilename(speaker) + "-" + stamp + ".zip";
-      if (state.embed === "voice") {
+      if (state.embed === "voice" || state.embed === "persona") {
         const params = new URLSearchParams(location.search);
         const token = params.get("token") || "";
         const url = "/api/toolbox/voice/save?name=" + encodeURIComponent(zipFile) + (token ? "&token=" + encodeURIComponent(token) : "");
@@ -1506,7 +1534,7 @@
   }
 
   async function openEmbeddedVoiceFolder() {
-    if (state.embed !== "voice") return;
+    if (state.embed !== "voice" && state.embed !== "persona") return;
     try {
       const token = new URLSearchParams(location.search).get("token") || "";
       const res = await fetch("/api/toolbox/voice/opendir" + (token ? "?token=" + encodeURIComponent(token) : ""), {
@@ -1757,6 +1785,10 @@
     if (action === "voice-clear") { clearVoiceClips(); return; }
     if (action === "voice-export") { exportVoicePack(); return; }
     if (action === "voice-open-folder") { openEmbeddedVoiceFolder(); return; }
+    if (action === "embed-model-help") {
+      toast("请在 ATiLink 左侧「模型」里选择服务商、填写 API Key 并保存；回到百宝箱重新进入人格拓印机即可复用该模型。", "error");
+      return;
+    }
     if (action === "open-engine") { openDrawer(); return; }
   }
 
@@ -1844,6 +1876,10 @@
   }
   function openDrawer() {
     if (!drawer) return;
+    if (state.embed) {
+      toast("在 ATiLink 百宝箱里，请在左侧「模型」里配置服务商与 API Key，人格拓印机会自动复用。", "error");
+      return;
+    }
     state.lastFocusBeforeDrawer = document.activeElement;
     hideTestStatus();
     fillPresetSelect();
@@ -1977,10 +2013,35 @@
     } catch (e) { /* static / standalone mode: call the provider directly from the browser */ }
   }
 
+  async function loadEmbeddedEngine() {
+    state.embedEngine = { configured: false, model: "", provider: "", error: "正在读取 ATiLink 模型配置…" };
+    try {
+      let url = "/api/toolbox/persona/info";
+      if (state.embedToken) url += "?token=" + encodeURIComponent(state.embedToken);
+      const res = await fetch(url, { cache: "no-store" });
+      const data = await res.json().catch(function () { return null; });
+      if (res.ok && data && data.ok && data.engine) {
+        state.embedEngine = {
+          configured: !!data.engine.configured,
+          model: data.engine.model || "",
+          provider: data.engine.provider || "",
+          error: data.engine.error || "",
+        };
+        if (data.engine.model) state.ai.model = data.engine.model;
+      } else {
+        const msg = data && data.error && (data.error.message || (typeof data.error === "string" ? data.error : "")) || ("HTTP " + res.status);
+        state.embedEngine = { configured: false, model: "", provider: "", error: "读取 ATiLink 模型配置失败：" + msg };
+      }
+    } catch (err) {
+      state.embedEngine = { configured: false, model: "", provider: "", error: "无法读取 ATiLink 模型配置：" + (err && err.message ? err.message : "网络错误") };
+    }
+  }
+
   async function boot() {
     loadStorage();
     await loadVoiceClips();
     if (state.embed === "voice") state.screen = "voice";
+    if (state.embed === "persona") await loadEmbeddedEngine();
     fillPresetSelect();
     bindDrawer();
     app.addEventListener("click", handleAppClick);

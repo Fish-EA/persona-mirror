@@ -1,6 +1,6 @@
 {
   "name": "soulprint-persona-mirror",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "SOULPRINT · 人格拓印机 — a questionnaire that turns a person's answers into an AI persona prompt.",
   "scripts": {
