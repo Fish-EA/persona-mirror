@@ -49,6 +49,20 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 5. 测试通过前，不接收朋友的真实素材。
 6. 不启用按量超额自动购买或付费升级。
 
+## 原始对象删除与人物彻底清理的差别（2026-12-27 核对）
+
+- 现有 Worker 的 `deleteStoredObject()` 只对单个 object key 发送标准 S3 DELETE；它没有列举人物前缀对象、列举版本、永久 purge soft-deleted version 或处理 Snapshot。
+- Tigris 官方 S3 API 支持 ListObjectsV2（prefix / pagination）、ListObjectVersions 及 version-aware delete。
+- Tigris Soft Delete 由 Bucket 级设置控制。若启用，普通 DELETE 会变成可恢复删除；保留 7–90 天，首次启用默认 7 天。已删除对象在保留期内继续占用存储。永久清除必须按每个 deleted version 的 versionId 调用 purge，并带 `X-Tigris-Soft-Delete: true`。
+- Snapshot Bucket 启用了对象版本能力；live bucket 的 DELETE 不会删除旧 snapshots。必须按快照内的 object version 处理；Object Lock / Legal Hold / retention 也可能拒绝永久删除。
+- 当前没有检查实际 Bucket 的 Soft Delete、retention、Snapshot、Object Lock / Legal Hold 配置；也没有真实 Tigris 网络验证。不得把单文件删除 API 返回 `deleted` 当成永久擦除证明。
+- 人物级清理需列举 `people/{personId}/` 下所有 live objects、deleted versions 和快照副本，再与 D1 manifest / storage_objects 对账；分页未完成、孤立对象未处理或永久 purge 未确认时不得完成。
+
+参考官方文档：
+- S3 API 兼容性表：<https://www.tigrisdata.com/docs/api/s3/>
+- Soft Delete 与永久 purge：<https://www.tigrisdata.com/docs/buckets/soft-delete/>
+- Snapshots：<https://www.tigrisdata.com/docs/snapshots/>
+
 ## 不做的事
 
 - 不把 Tigris 长期凭证交给浏览器。
