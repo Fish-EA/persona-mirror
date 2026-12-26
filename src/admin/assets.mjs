@@ -91,6 +91,37 @@ export const ADMIN_HTML = String.raw`<!doctype html>
       <label class="field"><span>人物名称</span><input id="detail-name" maxlength="80" required></label>
       <label class="field"><span>备注</span><textarea id="detail-notes" maxlength="1500" rows="4"></textarea></label>
       <section class="profile-section"><div class="section-title"><h3>人格档案</h3><span id="profile-count">0 条</span></div><div id="profile-list" class="profile-list"></div></section>
+      <section class="import-section">
+        <div class="section-title">
+          <div><h3>资料导入</h3><p class="section-hint">原始文件会先校验 SHA-256，再由服务器流式存入私有对象存储。</p></div>
+          <span id="import-task-count">0 个任务</span>
+        </div>
+        <div class="import-panel">
+          <div class="import-toolbar">
+            <label class="field"><span>资料类型</span>
+              <select id="import-source-kind">
+                <option value="chat_text">聊天文本（TXT / Markdown / JSON）</option>
+                <option value="chat_image">聊天截图（JPG / PNG / WebP）</option>
+                <option value="audio">音频（WAV / MP3 / OGG）</option>
+                <option value="questionnaire">问卷结果（JSON）</option>
+                <option value="other">其他文件（PDF / ZIP / 二进制）</option>
+              </select>
+            </label>
+            <label class="field import-file-field"><span>选择文件 <i>最多 10 个，单个不超过 50 MiB</i></span>
+              <input id="import-file-input" type="file" multiple>
+            </label>
+          </div>
+          <p class="import-help">单次任务合计不超过 100 MiB。重新选择相同文件可继续未完成的上传；已上传文件会自动跳过。</p>
+          <div id="import-selected-list" class="import-selected-list" aria-live="polite"><p class="import-empty">尚未选择文件。</p></div>
+          <div id="import-progress" class="import-progress-list" aria-live="polite"></div>
+          <div class="import-actions">
+            <button class="button light" id="import-clear-button" type="button">清空选择</button>
+            <button class="button primary" id="import-upload-button" type="button" disabled>校验并上传</button>
+          </div>
+        </div>
+        <div class="section-title import-history-title"><h3>导入记录</h3><button class="row-button" id="import-refresh-button" type="button">刷新</button></div>
+        <div id="import-job-list" class="import-job-list" aria-live="polite" aria-busy="false"><p class="import-empty">正在读取导入记录…</p></div>
+      </section>
       <section class="evidence-section">
         <div class="section-title"><div><h3>证据条目</h3><p class="section-hint">只读预览 · 原始证据与修订历史不会被覆盖</p></div><span id="evidence-count">0 条</span></div>
         <div class="evidence-toolbar">
@@ -270,6 +301,36 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .profile-item span { color: #92988e; font-size: 9px; }
 .profile-empty { color: #a2a79d; font-size: 11px; padding: 8px 0; }
 .section-hint { color: #9da197; font-size: 9px; margin: 4px 0 0; font-weight: 400; }
+.import-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
+.import-panel { border: 1px solid #eeeee8; border-radius: 8px; padding: 13px; background: #fcfcfa; }
+.import-toolbar { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.4fr); gap: 12px; }
+.import-toolbar .field { margin: 0; min-width: 0; }
+.import-toolbar .field > span { font-size: 10px; margin-bottom: 6px; }
+.import-toolbar select, .import-toolbar input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid #e7e8e1; border-radius: 6px; background: white; color: #687166; padding: 6px 9px; font-size: 10px; }
+.import-toolbar input { padding: 7px; }
+.import-help { color: #969d91; font-size: 9px; line-height: 1.6; margin: 9px 0; }
+.import-selected-list, .import-progress-list, .import-job-list { display: grid; gap: 7px; }
+.import-empty { color: #a2a79d; font-size: 10px; padding: 8px 2px; margin: 0; }
+.import-selected-row, .import-file-row, .import-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding: 8px 9px; border: 1px solid #eeeee8; border-radius: 6px; background: white; }
+.import-selected-row > div, .import-file-main, .import-progress-main { display: grid; gap: 3px; min-width: 0; }
+.import-selected-row strong, .import-file-main strong, .import-progress-main strong { color: #50594f; font-size: 10px; font-weight: 600; overflow-wrap: anywhere; }
+.import-selected-row small, .import-file-main small, .import-progress-main small { color: #9a9f96; font-size: 9px; overflow-wrap: anywhere; }
+.import-job-card { border: 1px solid #eeeee8; border-radius: 7px; padding: 10px; background: white; }
+.import-job-head { display: flex; align-items: center; justify-content: space-between; gap: 9px; flex-wrap: wrap; margin-bottom: 7px; }
+.import-job-head strong { font-size: 10px; color: #525b51; }
+.import-job-meta { color: #93998f; font-size: 9px; margin: 0 0 7px; }
+.import-file-list { display: grid; gap: 5px; }
+.import-status { flex: 0 0 auto; font-size: 9px; color: #667567; background: #f0f2ed; border-radius: 4px; padding: 4px 6px; }
+.import-status.failed { color: #9c5d54; background: #f6ecea; }
+.import-status.uploaded { color: #4e7252; background: #edf3ec; }
+.import-progress-row { display: block; }
+.import-progress-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.import-progress-head .import-status { margin-left: auto; }
+.import-progress-bar { display: block; width: 100%; height: 5px; margin-top: 7px; accent-color: #63816a; }
+.import-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.import-actions .button:disabled { cursor: not-allowed; opacity: .48; }
+.import-history-title { margin-top: 17px; }
+.import-history-title .row-button { min-height: 27px; }
 .evidence-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
 .evidence-toolbar { display: grid; grid-template-columns: minmax(0,1fr) 128px; gap: 8px; margin: 0 0 10px; }
 .evidence-toolbar input, .evidence-toolbar select { min-width: 0; width: 100%; height: 35px; border: 1px solid #e7e8e1; border-radius: 6px; background: #fcfcfa; color: #687166; padding: 0 9px; font-size: 10px; outline: none; }
@@ -363,6 +424,13 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
   .footer { padding: 14px 16px 17px; font-size: 8px; }
   .dialog-card { padding: 20px 17px; }
   .dialog-head h2 { font-size: 21px; }
+  .import-panel { padding: 10px; }
+  .import-toolbar { grid-template-columns: 1fr; gap: 8px; }
+  .import-toolbar .field > span { font-size: 9px; }
+  .import-toolbar select, .import-toolbar input { font-size: 9px; }
+  .import-actions { justify-content: stretch; }
+  .import-actions .button { flex: 1; font-size: 9px; }
+  .import-selected-row, .import-file-row, .import-progress-row { padding: 7px; }
   .evidence-toolbar { grid-template-columns: minmax(0,1fr) 112px; gap: 6px; }
   .evidence-toolbar input, .evidence-toolbar select { font-size: 9px; padding: 0 7px; }
   .evidence-detail-text { max-height: 180px; }
@@ -375,7 +443,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false };
+  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -414,6 +482,18 @@ export const ADMIN_JS = String.raw`(() => {
       evidence_changed_concurrently: "这条证据刚刚被其他操作更新，请重新打开后再试。",
       evidence_excerpt_required: "证据片段不能为空。",
       evidence_occurred_at_must_be_iso8601: "发生时间请使用带时区的 ISO 8601 格式。",
+      import_file_size_must_be_1_to_50_mib: "单个文件必须大于 0 且不超过 50 MiB。",
+      import_total_size_exceeds_100_mib: "本次选择的文件总量超过 100 MiB。",
+      import_manifest_requires_1_to_10_files: "每个导入任务需要选择 1–10 个文件。",
+      import_content_type_not_allowed_for_source_kind: "文件格式与所选资料类型不匹配。",
+      duplicate_import_file: "该文件内容已经登记，请刷新导入记录。",
+      upload_size_mismatch: "文件大小与登记记录不一致，请重新选择原文件。",
+      upload_content_type_mismatch: "文件格式与登记记录不一致，请重新选择原文件。",
+      object_storage_not_configured: "对象存储尚未配置，暂时不能上传。",
+      import_file_changed_concurrently: "文件状态刚刚发生变化，请刷新导入记录。",
+      upload_body_required: "没有读取到文件内容，请重新选择文件。",
+      content_length_required: "浏览器没有提供文件长度信息，请更换浏览器后重试。",
+
     };
     return messages[code] || "操作未完成（" + (code || "unknown_error") + "）。";
   }
@@ -622,6 +702,7 @@ export const ADMIN_JS = String.raw`(() => {
       $("#evidence-count").textContent = state.evidenceTotal + " 条";
       detailDialog.showModal();
       loadEvidence(true);
+      loadImports(true);
     } catch (error) {
       toast(error.message, true);
     }
@@ -836,6 +917,347 @@ export const ADMIN_JS = String.raw`(() => {
     }
   }
 
+  const IMPORT_RULES = {
+    chat_text: { accept: ".txt,.md,.markdown,.json,text/plain,text/markdown,application/json", mimes: ["text/plain", "text/markdown", "application/json"] },
+    chat_image: { accept: ".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp", mimes: ["image/jpeg", "image/png", "image/webp"] },
+    audio: { accept: ".wav,.mp3,.ogg,audio/wav,audio/x-wav,audio/mpeg,audio/ogg", mimes: ["audio/wav", "audio/x-wav", "audio/mpeg", "audio/ogg"] },
+    questionnaire: { accept: ".json,application/json", mimes: ["application/json"] },
+    other: { accept: ".pdf,.zip,.bin,application/pdf,application/zip,application/octet-stream", mimes: ["application/pdf", "application/zip", "application/octet-stream"] },
+  };
+  const IMPORT_EXTENSION_MIMES = {
+    txt: "text/plain", text: "text/plain", md: "text/markdown", markdown: "text/markdown",
+    json: "application/json", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png",
+    webp: "image/webp", wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg",
+    pdf: "application/pdf", zip: "application/zip", bin: "application/octet-stream",
+  };
+  const IMPORT_JOB_LABELS = {
+    queued: "等待处理", processing: "处理中", completed: "已完成",
+    failed: "处理失败", cancelled: "已取消",
+  };
+  const IMPORT_FILE_LABELS = {
+    pending_upload: "待上传", uploaded: "已上传", failed: "上传失败", deleted: "已删除",
+  };
+
+  function formatBytes(value) {
+    const bytes = Number(value) || 0;
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KiB";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MiB";
+  }
+
+  function applyImportAccept() {
+    const sourceKind = $("#import-source-kind").value;
+    $("#import-file-input").setAttribute("accept", IMPORT_RULES[sourceKind].accept);
+  }
+
+  function inferImportContentType(file, sourceKind) {
+    const reported = String(file.type || "").trim().toLowerCase().split(";")[0].trim();
+    const extension = String(file.name || "").split(".").pop().toLowerCase();
+    const inferred = IMPORT_EXTENSION_MIMES[extension] || "";
+    const allowed = IMPORT_RULES[sourceKind].mimes;
+    if (allowed.includes(reported)) return reported;
+    if (allowed.includes(inferred)) return inferred;
+    if (sourceKind === "other" && (!reported || reported === "application/octet-stream")) {
+      return "application/octet-stream";
+    }
+    return "";
+  }
+
+  function renderSelectedImportFiles() {
+    const container = $("#import-selected-list");
+    container.replaceChildren();
+    const files = Array.from($("#import-file-input").files || []);
+    if (!files.length) {
+      container.append(element("p", "import-empty", "尚未选择文件。"));
+      $("#import-upload-button").disabled = true;
+      return;
+    }
+    files.forEach((file) => {
+      const row = element("div", "import-selected-row");
+      const details = element("div");
+      details.append(element("strong", "", file.name));
+      details.append(element("small", "", formatBytes(file.size) + " · " + (file.type || "浏览器未识别 MIME")));
+      row.append(details);
+      container.append(row);
+    });
+    $("#import-upload-button").disabled = state.importUploading;
+    $("#import-upload-button").textContent = "校验并上传 " + files.length + " 个文件";
+  }
+
+  function renderImportProgress(items) {
+    const container = $("#import-progress");
+    container.replaceChildren();
+    items.forEach((item, index) => {
+      const row = element("div", "import-progress-row");
+      row.dataset.fileIndex = String(index);
+      const head = element("div", "import-progress-head");
+      const details = element("div", "import-progress-main");
+      details.append(element("strong", "", item.file.name));
+      details.append(element("small", "", formatBytes(item.file.size)));
+      head.append(details);
+      const status = element("span", "import-status", item.statusText || "等待校验");
+      status.dataset.importStatus = "1";
+      head.append(status);
+      row.append(head);
+      const progress = element("progress", "import-progress-bar");
+      progress.max = 100;
+      progress.value = Number(item.progress) || 0;
+      row.append(progress);
+      container.append(row);
+    });
+  }
+
+  function updateImportProgress(items, index, statusText, progress, statusClass) {
+    const item = items[index];
+    item.statusText = statusText;
+    if (progress !== undefined) item.progress = progress;
+    const row = $("#import-progress").querySelector('[data-file-index="' + index + '"]');
+    if (!row) return;
+    const status = row.querySelector("[data-import-status]");
+    status.textContent = statusText;
+    status.className = "import-status" + (statusClass ? " " + statusClass : "");
+    const bar = row.querySelector("progress");
+    if (bar && progress !== undefined) bar.value = progress;
+  }
+
+  function renderImports() {
+    const container = $("#import-job-list");
+    container.replaceChildren();
+    container.setAttribute("aria-busy", state.importLoading ? "true" : "false");
+    $("#import-task-count").textContent = state.importJobs.length + " 个任务";
+    if (state.importLoading && !state.importJobs.length) {
+      container.append(element("p", "import-empty", "正在读取导入记录…"));
+      return;
+    }
+    if (!state.importJobs.length) {
+      container.append(element("p", "import-empty", "暂无导入记录。"));
+      return;
+    }
+
+    state.importJobs.forEach((job) => {
+      const card = element("article", "import-job-card");
+      const head = element("div", "import-job-head");
+      head.append(element("strong", "", formatDate(job.createdAt) + " · " + Number(job.fileCount || 0) + " 个文件"));
+      head.append(element("span", "import-status", IMPORT_JOB_LABELS[job.status] || job.status || "状态未知"));
+      card.append(head);
+
+      const files = state.importManifestFiles.filter((file) => file.jobId === job.id);
+      const uploaded = files.filter((file) => file.uploadStatus === "uploaded").length;
+      const pending = files.filter((file) => file.uploadStatus === "pending_upload").length;
+      const failed = files.filter((file) => file.uploadStatus === "failed").length;
+      card.append(element("p", "import-job-meta",
+        "共 " + files.length + " 个文件 · 已上传 " + uploaded + " · 待上传 " + pending + " · 失败 " + failed +
+        " · " + formatBytes(job.totalBytes)));
+      const fileList = element("div", "import-file-list");
+      files.forEach((file) => {
+        const row = element("div", "import-file-row");
+        const details = element("div", "import-file-main");
+        details.append(element("strong", "", file.originalFilename || "未命名文件"));
+        details.append(element("small", "", formatBytes(file.sizeBytes) + " · " + file.contentType));
+        row.append(details);
+        const statusClass = file.uploadStatus === "failed" ? "failed" :
+          (file.uploadStatus === "uploaded" ? "uploaded" : "");
+        row.append(element("span", "import-status" + (statusClass ? " " + statusClass : ""),
+          IMPORT_FILE_LABELS[file.uploadStatus] || "状态未知"));
+        fileList.append(row);
+      });
+      card.append(fileList);
+      container.append(card);
+    });
+  }
+
+  async function loadImports(showLoading) {
+    if (!state.activePerson) return;
+    const requestId = ++state.importRequestId;
+    const personId = state.activePerson.id;
+    state.importLoading = !!showLoading;
+    if (showLoading) renderImports();
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/imports?limit=25");
+      if (requestId !== state.importRequestId || state.activePerson?.id !== personId) return;
+      state.importJobs = result.jobs || [];
+      state.importManifestFiles = result.files || [];
+      state.importLoading = false;
+      renderImports();
+    } catch (error) {
+      if (requestId !== state.importRequestId || state.activePerson?.id !== personId) return;
+      state.importLoading = false;
+      renderImports();
+      toast(error.message, true);
+    }
+  }
+
+  async function sha256File(file) {
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error("当前页面环境不支持安全 SHA-256，请使用 HTTPS 或更新的浏览器。");
+    }
+    const digest = await window.crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  function uploadFileWithProgress(personId, fileId, file, contentType, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/admin/people/" + encodeURIComponent(personId) +
+        "/imports/" + encodeURIComponent(fileId) + "/upload", true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader("Content-Type", contentType);
+      xhr.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100));
+      });
+      xhr.addEventListener("load", () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || "{}"); } catch {}
+        if (xhr.status < 200 || xhr.status >= 300 || payload.ok === false) {
+          const error = new Error(friendlyError(payload.error));
+          error.status = xhr.status;
+          error.code = payload.error;
+          reject(error);
+          return;
+        }
+        resolve(payload);
+      });
+      xhr.addEventListener("error", () => reject(new Error("网络中断，文件上传未能完成；可重新选择原文件后重试。")));
+      xhr.addEventListener("abort", () => reject(new Error("文件上传已中断。")));
+      xhr.send(file);
+    });
+  }
+
+  async function uploadSelectedFiles() {
+    if (!state.activePerson || state.importUploading) return;
+    const selected = Array.from($("#import-file-input").files || []);
+    if (!selected.length) {
+      toast("请先选择要导入的文件。", true);
+      return;
+    }
+    if (selected.length > 10) {
+      toast("每次最多选择 10 个文件。", true);
+      return;
+    }
+    const totalBytes = selected.reduce((sum, file) => sum + file.size, 0);
+    if (selected.some((file) => file.size < 1 || file.size > 50 * 1024 * 1024)) {
+      toast("单个文件必须大于 0 且不超过 50 MiB。", true);
+      return;
+    }
+    if (totalBytes > 100 * 1024 * 1024) {
+      toast("本次选择的文件总量超过 100 MiB。", true);
+      return;
+    }
+
+    const sourceKind = $("#import-source-kind").value;
+    const items = [];
+    const seenHashes = new Set();
+    state.importUploading = true;
+    $("#import-upload-button").disabled = true;
+    $("#import-upload-button").textContent = "正在校验并上传…";
+    try {
+      for (const file of selected) {
+        const contentType = inferImportContentType(file, sourceKind);
+        if (!contentType) {
+          throw new Error("文件格式与所选资料类型不匹配：" + file.name);
+        }
+        items.push({ file, contentType, sha256: null, fileId: null, progress: 0, statusText: "等待校验" });
+      }
+      renderImportProgress(items);
+
+      for (let index = 0; index < items.length; index += 1) {
+        updateImportProgress(items, index, "计算 SHA-256…", 0);
+        const item = items[index];
+        item.sha256 = await sha256File(item.file);
+        if (seenHashes.has(item.sha256)) {
+          throw new Error("本次选择中存在内容完全相同的重复文件：" + item.file.name);
+        }
+        seenHashes.add(item.sha256);
+        updateImportProgress(items, index, "校验完成", 0);
+      }
+
+      const existingByHash = new Map();
+      state.importManifestFiles.forEach((file) => existingByHash.set(file.sha256, file));
+      const newItems = [];
+      for (const item of items) {
+        const existing = existingByHash.get(item.sha256);
+        if (!existing) {
+          newItems.push(item);
+          continue;
+        }
+        if (Number(existing.sizeBytes) !== item.file.size) {
+          throw new Error("文件内容哈希相同，但大小记录不一致；为保护原记录，已停止上传。");
+        }
+        if (existing.uploadStatus === "uploaded") {
+          item.fileId = existing.id;
+          item.contentType = existing.contentType;
+          item.statusText = "已存在，跳过上传";
+          item.progress = 100;
+          updateImportProgress(items, items.indexOf(item), item.statusText, 100, "uploaded");
+          continue;
+        }
+        if (!["pending_upload", "failed"].includes(existing.uploadStatus)) {
+          throw new Error("该文件当前状态不允许重试，请先刷新导入记录。");
+        }
+        item.fileId = existing.id;
+        item.contentType = existing.contentType;
+      }
+
+      if (newItems.length) {
+        const manifest = await api("/api/admin/people/" + encodeURIComponent(state.activePerson.id) + "/imports", {
+          method: "POST",
+          body: {
+            idempotencyKey: window.crypto.randomUUID(),
+            files: newItems.map((item) => ({
+              sourceKind,
+              originalFilename: item.file.name,
+              contentType: item.contentType,
+              sizeBytes: item.file.size,
+              sha256: item.sha256,
+            })),
+          },
+        });
+        newItems.forEach((item) => {
+          const registered = (manifest.files || []).find((file) => file.sha256 === item.sha256);
+          if (!registered) throw new Error("服务器没有返回对应的文件登记记录，请刷新后检查。");
+          item.fileId = registered.id;
+        });
+      }
+
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        if (item.statusText === "已存在，跳过上传") continue;
+        updateImportProgress(items, index, "正在上传 0%", 0);
+        try {
+          await uploadFileWithProgress(
+            state.activePerson.id,
+            item.fileId,
+            item.file,
+            item.contentType,
+            (progress) => updateImportProgress(items, index, "正在上传 " + progress + "%", progress),
+          );
+          updateImportProgress(items, index, "上传并校验成功", 100, "uploaded");
+        } catch (error) {
+          item.failed = true;
+          updateImportProgress(items, index, "上传失败：" + error.message, item.progress, "failed");
+        }
+      }
+
+      await loadImports(false);
+      const failures = items.filter((item) => item.failed).length;
+      if (failures) {
+        toast(failures + " 个文件未完成上传。保留当前选择，点击“校验并上传”可重试。", true);
+      } else {
+        toast("文件上传完成，服务器已执行对象完整性校验。");
+        $("#import-file-input").value = "";
+        renderSelectedImportFiles();
+        $("#import-progress").replaceChildren();
+      }
+    } catch (error) {
+      toast(error.message, true);
+      await loadImports(false);
+    } finally {
+      state.importUploading = false;
+      $("#import-upload-button").disabled = !$("#import-file-input").files.length;
+      $("#import-upload-button").textContent = "校验并上传";
+    }
+  }
+
   async function savePerson(event) {
     event.preventDefault();
     if (!state.activePerson) return;
@@ -890,6 +1312,17 @@ export const ADMIN_JS = String.raw`(() => {
   $("#create-form").addEventListener("submit", createPerson);
   $("#detail-form").addEventListener("submit", savePerson);
   $("#archive-button").addEventListener("click", archivePerson);
+  $("#import-source-kind").addEventListener("change", applyImportAccept);
+  $("#import-file-input").addEventListener("change", renderSelectedImportFiles);
+  $("#import-upload-button").addEventListener("click", uploadSelectedFiles);
+  $("#import-clear-button").addEventListener("click", () => {
+    if (state.importUploading) return;
+    $("#import-file-input").value = "";
+    $("#import-progress").replaceChildren();
+    renderSelectedImportFiles();
+  });
+  $("#import-refresh-button").addEventListener("click", () => loadImports(true));
+
   $("#evidence-search").addEventListener("keydown", (event) => {
     // The search control lives inside the person edit form; Enter must not save it.
     if (event.key === "Enter") event.preventDefault();
@@ -907,6 +1340,7 @@ export const ADMIN_JS = String.raw`(() => {
   detailDialog.addEventListener("close", () => {
     state.evidenceRequestId += 1;
     state.evidenceDetailRequestId += 1;
+    state.importRequestId += 1;
     state.activePerson = null;
   });
   evidenceDetailDialog.addEventListener("close", () => {
@@ -956,5 +1390,6 @@ export const ADMIN_JS = String.raw`(() => {
     }
   });
 
+  applyImportAccept();
   loadPeople();
 })();`;
