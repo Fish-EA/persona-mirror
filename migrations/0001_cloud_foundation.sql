@@ -219,5 +219,5 @@ CREATE TRIGGER IF NOT EXISTS audit_log_no_delete
 BEFORE DELETE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
 
-INSERT OR IGNORE INTO schema_migrations(version, description, checksum)
-VALUES ('0001', 'Initial cloud foundation with immutable revisions and audit log', 'persona-mirror-0001-2026-12-26');
+-- The release process records this migration with the SHA-256 of this file.
+-- Never edit a migration after it has been applied; add a new numbered file instead.
