@@ -491,6 +491,9 @@ export const ADMIN_JS = String.raw`(() => {
       upload_content_type_mismatch: "文件格式与登记记录不一致，请重新选择原文件。",
       object_storage_not_configured: "对象存储尚未配置，暂时不能上传。",
       import_file_changed_concurrently: "文件状态刚刚发生变化，请刷新导入记录。",
+      import_job_processing: "该任务正在处理，暂时不能删除其中的文件。",
+      import_job_has_no_active_files: "该任务没有可处理的原始文件，无法重新排队。",
+      import_file_delete_conflict: "文件状态刚刚发生变化，请刷新导入记录后再试。",
       upload_body_required: "没有读取到文件内容，请重新选择文件。",
       content_length_required: "浏览器没有提供文件长度信息，请更换浏览器后重试。",
 
