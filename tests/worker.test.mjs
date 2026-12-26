@@ -579,10 +579,16 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(response.headers.get("content-type"), /javascript/);
   const script = await response.text();
   assert.match(script, /\/api\/admin\/people/);
-  assert.match(script, /textContent/);
+  assert.match(script, /\/evidence\?/);
+  assert.match(script, /loadEvidence/);
   assert.match(script, /listRequestId/);
   assert.match(script, /Ignore stale responses/);
+  assert.match(script, /textContent/);
   assert.doesNotMatch(script, /innerHTML/);
+  assert.match(html, /id="evidence-list"/);
+  assert.match(await (await worker.fetch(
+    new Request("https://dev.example.test/admin/styles.css"), env, ownerContext
+  )).text(), /\.evidence-card/);
 });
 
 test("collection room rejects unsupported methods", async () => {
