@@ -164,11 +164,16 @@
 - 详细设计见 `docs/PERSON_DATA_ERASURE.md`。目前仅完成政策与设计，尚未实现。
 - 下一步先完成所有写入口冻结清单、Tigris 全对象枚举/删除验证，以及 D1 受控审计删除例外设计；随后再设计 migration 0006。
 - 已应用迁移 0001–0005 不得修改；migration 0006 尚未创建。
-- D1 Time Travel/备份、Tigris 对象版本、Cloudflare Logs/Traces 等外部副本保留边界仍待核实；不能声称所有副本即时擦除。
+- 已从官方文档核对 D1 Time Travel 7/30 天（具体账户计划未知）、Cloudflare Workers Logs 最长 7 天、Tigris Soft Delete / 版本 / Snapshot 机制；实际 Tigris Bucket 设置及 D1 账户计划仍待确认，不能声称所有副本即时擦除。
 - 本轮只读核对确认当前业务数据表为 0 行；没有创建迁移、写入 D1 业务数据、调用 Tigris 网络操作或部署 Worker。
 - 2026-12-27 完成人物资料清理第一轮代码盘点，详见 `docs/PERSON_DATA_ERASURE.md`：已列出 Worker 人物写入 API、scheduled 后台写入路径、当前 D1 人物关联表、audit_log target_type 归属映射，以及浏览器本地存储和 AI / ATiLink 外部副本。
 - 当前 `share_links` / `survey_submissions` 表已存在，但 Worker 尚无公开分享/问卷写入路由；未来实现时必须加入人物冻结和清理范围。
 - 当前 Tigris 对象 key 使用 `people/{personId}/imports/{fileId}/{sha256}`；单对象删除已实现，但按人物前缀列举对象尚未实现，彻底清理需补充并验证，且不能漏掉孤立对象。
+- Tigris 官方 S3 API 支持 ListObjectsV2（含 prefix / pagination）与 ListObjectVersions；但当前仓库代码尚未实现按人物前缀列举、版本列举或快照清理。
+- Tigris Soft Delete 是 Bucket 级设置；若启用，普通 DELETE 后对象可恢复 7–90 天（首次启用默认 7 天），并继续占用存储。永久清除需按版本 ID + `X-Tigris-Soft-Delete: true` 单独 purge；快照中的旧对象不会被 live DELETE 清除。Object Lock / Legal Hold 也可能阻止删除。当前 Bucket 实际配置未知。
+- 目前采集室显示的原始文件 `deleted` 只代表当前代码收到 Tigris DELETE 成功/404；不能据此宣称 Soft Delete 副本、历史版本或 snapshots 已永久清除。
+- D1 Time Travel 官方保留期为 Workers Free 7 天 / Paid 30 天；当前账户计划未知。恢复旧时间点是原地覆盖数据库的破坏性操作，可能复活擦除前资料。
+- Worker Logs 已持久化、10% 采样、query-string redaction 开启。Cloudflare 官方文档称最长保留 7 天；Invocation Logs 包含 URL/path/headers、不含请求 body，query-string redaction 不会清除 path。当前 Worker 源码无 console.* 自定义日志，但平台 Invocation Logs 仍存在。
 - 发现参与者设备数据不在云端：问卷答案存在 localStorage、生成结果存在 sessionStorage、声音 Blob 存在 IndexedDB；ATiLink 还会在其本地安装目录保存导出的声音 ZIP。生成答卷也会发送给用户选定的 AI 服务商。项目不能把删除 D1/Tigris 宣称为删除这些外部副本。
 - 当前浏览器声音库没有可靠的逐人物隔离 ID；只能清空整库，尚不能安全地按单个人物选择性清理。后续需要本地清理入口和清晰提示。
 - 当前阶段仍为只读盘点：没有创建 migration 0006，没有修改 D1 或 Worker，没有执行 Tigris 网络请求或清理人物数据。
