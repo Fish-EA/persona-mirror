@@ -713,6 +713,10 @@ export const ADMIN_JS = String.raw`(() => {
   $("#create-form").addEventListener("submit", createPerson);
   $("#detail-form").addEventListener("submit", savePerson);
   $("#archive-button").addEventListener("click", archivePerson);
+  $("#evidence-search").addEventListener("keydown", (event) => {
+    // The search control lives inside the person edit form; Enter must not save it.
+    if (event.key === "Enter") event.preventDefault();
+  });
   $("#evidence-search").addEventListener("input", (event) => {
     state.evidenceQuery = event.target.value.trim();
     window.clearTimeout(state.evidenceTimer);
