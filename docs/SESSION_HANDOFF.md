@@ -1,0 +1,174 @@
+# 新窗口交接记录（Persona Mirror）
+
+> 本文件是新对话接手项目时的入口摘要。详细事实以同一分支的 `docs/DEV_STATUS.md`、`docs/IMPLEMENTATION_PLAN.md`、`docs/DATA_VERSIONING_AND_STORAGE.md` 和 `docs/TIGRIS_INTEGRATION.md` 为准。每次接手都要重新核对 GitHub 分支、CI 和 Cloudflare 线上状态，不要只依赖这份文件或聊天记忆。
+
+最后核对：2026-12-27（America/Los_Angeles）
+
+## 0. 接手时先读什么
+
+仓库：<https://github.com/Fish-EA/persona-mirror>
+
+**本项目当前开发分支：`feature/cloud-foundation`。务必查看这个分支，不要只看默认 `main`。**
+
+接手顺序：
+
+1. 读取本文件。
+2. 读取 `docs/DEV_STATUS.md`（当前环境、已做事项、真实验收边界）。
+3. 读取 `docs/IMPLEMENTATION_PLAN.md`（阶段目标和后续工作）。
+4. 需要涉及数据留存时，读取 `docs/DATA_VERSIONING_AND_STORAGE.md`；涉及对象存储时读取 `docs/TIGRIS_INTEGRATION.md`。
+5. 只读检查 GitHub 当前分支 HEAD、最近 CI，以及 Cloudflare 当前 Worker 部署、绑定、Cron 和 D1 迁移账本；发现差异先查明，不要直接覆盖。
+
+不要从 `main` 推断功能分支缺少文件。2026-12-27 曾发生过一次接手错误：只检查了 `main`，便误称 Worker 源码没有放进 GitHub。实际全部源码已在 `feature/cloud-foundation` 的 `src/` 中。
+
+## 1. 仓库与代码基线
+
+- 仓库：`Fish-EA/persona-mirror`（用户自己的 Fork）。
+- 当前开发分支：`feature/cloud-foundation`。
+- 本次核对的分支 HEAD：`c09fd31a954056f5b94ede0f70aa4cedc3a333e5`。
+- HEAD 提交：`docs: update file deletion stage to worker 21`。
+- 对应 GitHub Actions：run `52007806841`，状态 `completed / success`。
+- `main` 没有被本轮工作修改；没有向上游仓库提交，没有创建 PR，也没有合并。
+- Worker 源码位于 `src/`；D1 迁移位于 `migrations/`；测试位于 `tests/`；阶段记录位于 `docs/`。
+- 2026-12-27 已将 Cloudflare 当前生效 Worker 的 11 个模块逐个与本分支的对应源码进行换行规范化后的长度和哈希比对，**11/11 一致**。即当前 Version 21 部署模块与本分支源码相符。
+
+主要源码：
+- `src/worker.mjs`
+- `src/auth/cloudflare-access.mjs`
+- `src/admin/assets.mjs`
+- `src/ingestion/manifest.mjs`
+- `src/ingestion/jobs.mjs`
+- `src/ingestion/extract.mjs`
+- `src/ingestion/processor.mjs`
+- `src/ingestion/deletions.mjs`
+- `src/storage/provider.mjs`
+- `src/storage/s3-presign.mjs`
+- `src/storage/object-operations.mjs`
+
+## 2. 当前 Cloudflare 开发环境（已只读复核）
+
+Cloudflare 账户名称：`Fish`
+
+**Worker**
+- 名称：`persona-mirror-dev-api`
+- Version Number：21
+- Version ID：`5266d330-49c1-4d6f-9adc-bf53084b4b4d`
+- Deployment ID：`0c69d409-82f1-4564-a99f-1d34dcd9ec81`
+- 当前流量：100%
+- Compatibility Date：`2026-12-26`
+- Usage model：`standard`
+- Logs / Traces 开启，采样率 10%；query string redaction 开启。
+
+**D1**
+- 名称：`persona-mirror-dev`
+- UUID：`a3f4a68f-6804-497a-8ae2-e62051468ced`
+- 区域：`WNAM`
+- 迁移 `0001` 至 `0005` 均已应用，D1 的 `schema_migrations` 账本已逐条核对，checksum 与 `migrations/*.sql` 对应记录一致。
+- 当前业务数据为空：people、persona_profiles、persona_revisions、evidence_items、evidence_revisions、ingestion_jobs、ingestion_file_manifest、ingestion_job_events、ingestion_file_events、storage_objects、audit_log、admin_users 均为 0。
+- 上述是业务数据行数为 0，不是数据库不存在；数据库表、索引和触发器已建立。
+
+**Worker 绑定与入口**
+- D1 binding 名称：`DB`。
+- 8 个 Secret binding 名称存在：`ADMIN_EMAIL_ALLOWLIST`、`ADMIN_OWNER_EMAIL`，以及 `STORAGE_ACCESS_KEY_ID`、`STORAGE_BUCKET`、`STORAGE_ENDPOINT`、`STORAGE_PROVIDER`、`STORAGE_REGION`、`STORAGE_SECRET_ACCESS_KEY`。
+- 只核对 Secret 名称，不读取、不回显、不写入任何 Secret 值。
+- Cron：`*/5 * * * *`（UTC）。
+- `workers.dev` 与 Preview 均关闭；没有 Custom Domain、Worker Route 或 DNS 入口。
+- Worker 架构图显示绑定 D1 `persona-mirror-dev` 和上述 Cron；**没有 Cloudflare Queues 绑定**。任务队列由 D1 的 `ingestion_jobs` 表实现，不要误称为 Cloudflare Queues 产品。
+
+**Cloudflare Access**
+- 组织登录域：`little-dream-42d6.cloudflareaccess.com`。
+- Access 应用：`Persona Mirror - Development Worker`。
+- 策略：`Persona Mirror - Owner Only`，Owner-only，Cloudflare Account Members IdP，会话 8 小时。
+- Worker 使用平台验证身份并与管理员邮箱白名单精确匹配。
+- D1 `admin_users` 当前 0 行，首次 Owner bootstrap 尚未通过真实浏览器登录触发。
+- 尚未完成 Access 保护下的真实浏览器端到端验收。
+
+## 3. 已完成的功能（代码、迁移和开发部署）
+
+### 3.1 管理工作台与证据管理基础
+- 独立的「采集室」管理页面由 Worker 提供：`/admin`、`/admin/styles.css`、`/admin/app.js`。
+- 页面与静态资源均受 Access 和应用层 Owner 白名单保护；严格 CSP、no-store、noindex，不加载第三方脚本。
+- 支持人物列表、搜索、新建、详情、名称/备注编辑、软归档和恢复。
+- 已有证据列表、筛选、分页、详情和追加式人工校正/核验；历史 revision 与审计日志由数据库触发器保护为 append-only。
+- 管理写请求有严格 Origin 检查、8 KB JSON 请求体限制、每位管理员每小时 40 次写入限额。
+
+### 3.2 原始资料登记、上传和文本提取
+- 文件先登记 manifest，再由浏览器同源上传；前端计算 SHA-256。
+- 上传上限：单文件 50 MiB、每任务最多 10 个文件、单任务合计 100 MiB。
+- Worker 流式传输到私有 Tigris S3-compatible 存储，签名纳入 MIME / checksum 信息；上传后 HEAD 核对大小、MIME 和 SHA-256 元数据。
+- 后台文本处理当前支持 TXT、Markdown、常见聊天导出 JSON（messages 数组和 mapping 结构）及问卷 JSON。
+- 自动提取限制：单文件 2 MiB、每任务合计 8 MiB、最多 150 条证据。
+- 截图、音频、PDF、ZIP 等目前还没有接入 OCR、转写或解析；上传成功不代表已经形成证据。
+
+### 3.3 任务状态与自动处理
+- 后端状态为 `queued / running / succeeded / failed / cancelled`；管理界面已统一显示，不再使用旧的 `processing / completed`。
+- D1 任务租约、leaseToken、10 分钟租约期限、heartbeat、complete/fail、取消、手动重试和指数退避均已实现。
+- 失败重试从 30 秒起步，指数增加，最多 30 分钟；任务有最大尝试次数。
+- 每 5 分钟的 scheduled() 先处理原始文件删除重试和过期租约回收，再最多领取并处理 1 个符合条件的任务。
+- 关键任务事件写入 `ingestion_job_events`，管理员操作及系统动作写入 `audit_log`。
+
+### 3.4 原始文件删除（阶段 2.10，已实现并部署到 Version 21）
+- 采集室每个原始文件有「删除原始文件」操作。
+- 先在 D1 登记删除请求和 tombstone，再调用 Tigris 删除对应原始对象。
+- 状态：`active`（活动文件）、`pending`（已登记、尚未确认对象删除）、`deleted`（已确认删除或原对象不存在）。
+- 删除失败不丢记录；Cron 每 5 分钟最多重试 25 个待清理文件，退避从 30 秒起、封顶 30 分钟。
+- queued 任务最后一个活动文件删除后自动取消；running 任务不允许删除其中的文件；上传并发时会阻止已申请删除的文件被重新标记为 uploaded。
+- 删除请求、完成和重试都留下文件级事件与审计记录。
+- **删除原始文件不会删除已提取的 evidence_items、evidence_revisions 或来源信息。** 这只是原始对象清理，不是人物资料彻底擦除。
+
+## 4. 当前真实验收边界（不可把模拟测试说成真实通过）
+
+已通过：
+- 删除流程代码和模拟对象存储测试。
+- D1 migration 0001–0005 已应用，checksum 已核对。
+- 真实 D1 中新增 SQL 用 EXPLAIN 检查；本次删除阶段 10 条新增 SQL 均 `rows_written=0`、`changed_db=false`。
+- GitHub Actions 最近提交 run `52007806841` 成功；相关功能测试和独立 HTML 构建通过。
+- Version 21 已部署，100% 流量。
+
+尚未通过真实验收：
+1. **真实 Tigris PUT / GET / DELETE 网络请求**尚未完成；模拟 S3 测试不等于 Tigris 实际可用。
+2. **Access 保护下的浏览器端到端流程**尚未完成（管理员登录、Owner bootstrap、页面交互、真实上传与删除）。
+3. **Cron 实际执行日志**尚未观察到能证明真实清理/任务处理的记录。
+4. D1 真实业务 CRUD 和完整审计流程尚未通过受保护浏览器入口做端到端验证。
+
+未完成项保持未验证状态。不要因为 Worker 部署成功、Secret 名称存在或 CI 通过，就声称真实 Tigris 或真实浏览器流程已通过。
+
+## 5. 下一阶段建议（不要直接跳过设计）
+
+上一窗口在 Version 21 阶段记录中的建议是：
+
+**推进「证据来源追溯」与「人物资料完整清理机制」。**
+
+重点先设计、再实现：
+- 每条 evidence 如何可靠追溯到原始文件、SHA-256、文件内位置/记录序号、提取器版本和导入任务。
+- 删除人物或收到彻底清除请求时，哪些内容要删除、哪些需要依法/按产品策略保留、哪些保留期限如何设定。
+- 明确区分以下不同动作：删除 Tigris 原始文件、删除某条证据、删除人格档案与历史修订、撤销分享链接、归档人物、彻底擦除人物资料。
+- 说明 audit log、文件级事件、任务事件、历史 revision 的留存边界；不要未经设计就级联删除审计记录。
+- 设计需要考虑幂等、失败重试、异步清理、部分成功、恢复/复核和操作审计。
+
+其他后续工作：
+- OCR、音频转写、图片识别和发言人映射。
+- AI 岗位调度尚为独立模块，未接入真实生成流水线。
+- 真实存储、浏览器与 Cron 验收仍需安排。
+
+建议新窗口先向用户说明当前已经完成与尚未验收的部分，再确定下一小步；不要擅自一次性执行不可逆的数据擦除操作。
+
+## 6. 不可违反的项目边界
+
+- 所有项目提交只推送到用户自己的 Fork 的 `feature/cloud-foundation` 分支。
+- 不修改 `main`，不推送上游仓库，不自动创建 PR，不自动合并。
+- 已应用的 D1 migration 不可修改；后续 schema 变更只新增编号迁移和 checksum。
+- 不读取或泄漏 Worker Secret 值，不把密钥、真实聊天记录或人物素材提交 GitHub。
+- 未经用户明确同意，不开启 `workers.dev`、Preview、Custom Domain、Worker Route，不新增或修改 DNS。
+- 计划正式访问域名：`fishe.qzz.io`。当前 `qzz.io` 不在此 Cloudflare 账户的 Zones 中；不要提前修改 DNS。将来绑定前先确认 DNS 实际托管位置和现有记录，若涉及 nameserver 切换，先备份并取得用户确认。
+- 不把开发环境混成生产环境；不为了测试而向真实 D1 写入虚构人物或个人素材。
+- 不把「原始文件删除」说成「人物资料彻底删除」。
+
+## 7. 与用户协作方式（请后续窗口遵守）
+
+- 用户不懂技术，描述可能不精确；不要责怪用户，也不要默认用户说的术语就是技术事实。先用工具核实现状，再用通俗中文解释。
+- 遇到会改变数据、部署、权限、域名或造成不可逆影响的操作，先向用户说明影响并询问；一次只问最关键的一个问题。
+- 不要因为上下文摘要就重复询问用户已经回答过的问题；但涉及不明确的实质选择时必须问清楚。
+- 每隔几轮对话给出简短进度标记：已完成、正在处理、尚未做。
+- 每次继续工作前检查当前上下文和工具结果；当上下文可能不足以可靠继续时，及时告诉用户并先更新本文件或 `docs/DEV_STATUS.md`，不要等到突然中断。
+- 每个里程碑完成后更新本文件或 `docs/DEV_STATUS.md`，提交到 `feature/cloud-foundation`，留下 commit 和 CI run。
+- 不只报「成功」：说明检查过什么、哪些证据支持结论、什么仍未验证。
