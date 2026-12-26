@@ -588,6 +588,155 @@ test("admin can read an evidence item with context and immutable revision histor
   assert.equal(missing.status, 404);
 });
 
+test("evidence correction preserves the original snapshot and appends immutable revisions", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.admins.push({
+    id: "admin-owner", email: "owner@example.com", role: "owner",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  DB.state.people.push({
+    id: "person-correction", display_name: "待校正人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.evidence.push({
+    id: "evidence-correction", person_id: "person-correction", source_type: "chat_text",
+    speaker: "本人", excerpt: "原始识别文字", context_text: "原始上下文",
+    occurred_at: "2026-12-20T10:00:00.000Z", verification_state: "unreviewed",
+    current_revision_number: 1,
+    provenance_json: JSON.stringify({ importId: "import-1", messageIndex: 7 }),
+    created_at: "2026-12-26T10:00:00.000Z", updated_at: "2026-12-26T10:00:00.000Z",
+    deleted_at: null,
+  });
+
+  const correction = {
+    speaker: "本人",
+    excerpt: "校正后的文字",
+    contextText: "补充后的上下文",
+    occurredAt: "2026-12-20T11:30:00+08:00",
+    verificationState: "corrected",
+    changeReason: "对照原始聊天截图，修正识别错误",
+  };
+  let response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-correction/evidence/evidence-correction/revisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Origin": "https://dev.example.test" },
+      body: JSON.stringify(correction),
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  let body = await response.json();
+  assert.equal(body.evidence.revisionNumber, 2);
+  assert.equal(body.baselineCreated, true);
+  assert.deepEqual(body.changedFields.sort(), ["contextText", "excerpt", "occurredAt", "verificationState"].sort());
+
+  const row = DB.state.evidence[0];
+  assert.equal(row.excerpt, "校正后的文字");
+  assert.equal(row.context_text, "补充后的上下文");
+  assert.equal(row.occurred_at, "2026-12-20T03:30:00.000Z");
+  assert.equal(row.verification_state, "corrected");
+  assert.equal(row.current_revision_number, 2);
+
+  assert.equal(DB.state.evidenceRevisions.length, 2);
+  const baseline = DB.state.evidenceRevisions.find((revision) => revision.revision_number === 1);
+  const corrected = DB.state.evidenceRevisions.find((revision) => revision.revision_number === 2);
+  assert.equal(JSON.parse(baseline.snapshot_json).excerpt, "原始识别文字");
+  assert.equal(JSON.parse(baseline.snapshot_json).contextText, "原始上下文");
+  assert.equal(baseline.change_reason, "原始导入快照（系统补录）");
+  assert.equal(JSON.parse(corrected.snapshot_json).excerpt, "校正后的文字");
+  assert.equal(corrected.change_reason, correction.changeReason);
+  assert.equal(corrected.created_by, "admin-owner");
+
+  assert.equal(DB.state.audits.length, 1);
+  assert.equal(DB.state.audits[0].action, "evidence.correct");
+  assert.equal(DB.state.audits[0].target_type, "evidence_item");
+  const auditDetails = JSON.parse(DB.state.audits[0].details_json);
+  assert.equal(auditDetails.revisionNumber, 2);
+  assert.ok(auditDetails.changedFields.includes("excerpt"));
+  assert.equal(auditDetails.previousState, "unreviewed");
+  assert.equal(auditDetails.nextState, "corrected");
+  assert.equal(Object.hasOwn(auditDetails, "excerpt"), false);
+
+  // Status-only review creates another revision without rewriting either prior snapshot.
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-correction/evidence/evidence-correction/revisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Origin": "https://dev.example.test" },
+      body: JSON.stringify({ verificationState: "verified", changeReason: "再次核对原始来源，确认校正结果" }),
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  body = await response.json();
+  assert.equal(body.evidence.revisionNumber, 3);
+  assert.equal(body.baselineCreated, false);
+  assert.equal(row.verification_state, "verified");
+  assert.equal(row.current_revision_number, 3);
+  assert.equal(DB.state.evidenceRevisions.length, 3);
+  assert.equal(JSON.parse(baseline.snapshot_json).excerpt, "原始识别文字");
+  assert.equal(JSON.parse(corrected.snapshot_json).verificationState, "corrected");
+  assert.deepEqual(DB.state.audits.map((audit) => audit.action), ["evidence.correct", "evidence.review"]);
+});
+
+test("evidence correction requires a reason, corrected state for content changes, and legal status transitions", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.admins.push({
+    id: "admin-owner", email: "owner@example.com", role: "owner",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  DB.state.people.push({
+    id: "person-state", display_name: "状态流转人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.evidence.push({
+    id: "evidence-state", person_id: "person-state", source_type: "manual_note",
+    speaker: "", excerpt: "原始证据", context_text: "", occurred_at: null,
+    verification_state: "rejected", current_revision_number: 1,
+    provenance_json: "{}", created_at: "2026-12-26T10:00:00.000Z",
+    updated_at: "2026-12-26T10:00:00.000Z", deleted_at: null,
+  });
+  const url = "https://dev.example.test/api/admin/people/person-state/evidence/evidence-state/revisions";
+  const post = (body, origin = "https://dev.example.test") => worker.fetch(
+    new Request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) },
+      body: JSON.stringify(body),
+    }),
+    env,
+    ownerContext,
+  );
+
+  let response = await post({ verificationState: "unreviewed" });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "evidence_change_reason_must_be_2_to_500_characters");
+
+  response = await post({ excerpt: "新文字", changeReason: "修正识别文字" });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "evidence_text_changes_require_corrected_state");
+
+  response = await post({ verificationState: "verified", changeReason: "不应允许跳过重新核验" });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "invalid_evidence_state_transition");
+
+  response = await post({ verificationState: "unreviewed", changeReason: "重新打开已排除的证据" });
+  assert.equal(response.status, 200);
+
+  response = await post({ unsupportedField: true, changeReason: "不允许修改来源" });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "unsupported_evidence_revision_field");
+
+  response = await post({ verificationState: "verified", changeReason: "跨来源请求" }, "https://attacker.example");
+  assert.equal(response.status, 403);
+  assert.equal(DB.state.evidenceRevisions.length, 2); // Original snapshot + one valid state change.
+  assert.equal(DB.state.audits.length, 1);
+});
+
 test("admin can edit a person and the change is audited", async () => {
   const DB = makeDb();
   const env = envFor(DB);
