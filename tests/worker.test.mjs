@@ -85,7 +85,7 @@ function makeDb() {
             }
             return { results: rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(asPerson).slice(0, 100) };
           }
-          if (sql.includes("FROM evidence_revisions er")) {
+          if (sql.includes("FROM evidence_revisions er LEFT JOIN admin_users")) {
             return {
               results: state.evidenceRevisions
                 .filter((revision) => revision.evidence_id === params[0])
