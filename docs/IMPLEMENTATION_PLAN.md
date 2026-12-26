@@ -43,7 +43,7 @@
 - 证据 UI 当前只读，不允许直接覆盖原始证据或历史快照。
 - 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果；证据搜索框 Enter 不会触发人物资料表单提交。
 - 管理 API 支持档案 CRUD（软归档/恢复）、按人物读取证据列表与证据详情/修订历史、登记导入清单和查询导入任务；档案/证据/导入登记写入 append-only audit_log。
-- 最新 CI：commit dd338f435bb32259cc54765c2119c72cab2ef62e，72 项测试全部通过，失败 0，独立 HTML 构建通过。
+- CI：commit f51df474ae977ae40cf6c411ed1994d2b5d7b901，run 52001394730 成功；npm test 与独立 HTML build 均成功。
 - 当前 Cloudflare 生效 Worker Version ID：cb349883-dacc-4446-afef-8a17e6ba3b3e；Deployment ID：caa872fc-f37f-4850-8b4c-ab54ac3b2565，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
@@ -85,6 +85,19 @@
 - CI：commit dd338f435bb32259cc54765c2119c72cab2ef62e，72/72 通过，独立 HTML build 通过。
 - 真实 D1 上 11 条新增上传流程 SQL EXPLAIN 成功，全部 changed_db=false / rows_written=0。业务数据仍为空。
 - 尚未执行真实 Tigris PUT/HEAD/DELETE 请求；不开放 workers.dev、Preview 或公网 Route，直到获得单独授权并完成登录联调。
+- 导入 UI 与文件级状态恢复已在阶段 2.7 实现；部署及 Access 浏览器端到端验证需单独记录，不把 CI 模拟测试当作真实上传验证。
+
+### 阶段 2.7：采集室文件导入界面与断点恢复（代码已实现，部署 / 浏览器验收待完成）
+
+- 人物详情增加资料导入区，支持聊天文本、聊天图片、音频、问卷 JSON 与其他文件分类。
+- 前端执行文件类型和大小检查：每任务 1–10 个文件、单文件 1–50 MiB、合计不超过 100 MiB；MIME 不明确时按允许的文件扩展名推断，不符合白名单则拒绝。
+- 浏览器逐文件计算 SHA-256，再提交 manifest；文件体通过同源 XHR 发给 Worker，显示每个文件的上传进度。上传请求不直接暴露 Tigris 凭据或预签名 URL。
+- 导入记录同时显示任务摘要与文件级 manifest。刷新后重新选择相同文件，按 SHA-256 匹配既有 fileId：uploaded 自动跳过，pending_upload / failed 复用旧记录重试，不重复创建任务。
+- 文件名、错误信息和其他数据均通过 DOM textContent 写入，不使用 innerHTML；界面包含移动端布局。
+- CI：commit f51df474ae977ae40cf6c411ed1994d2b5d7b901，run 52001394730 成功；npm test 与独立 HTML build 均成功。
+- 当前分支代码已实现；Worker 部署仍需在本文件记录部署结果。workers.dev、Preview、Route、Custom Domain 与 DNS 均保持关闭。
+- 尚未通过 Access 受保护的浏览器入口做 UI E2E；尤其需验证浏览器 XHR 是否自动提供后端强制要求的 Content-Length，并验证文件上传进度/失败恢复体验。
+- 尚未连接真实 Tigris 执行 PUT/HEAD/DELETE；不上传个人聊天或人物素材进行测试。
 
 ## AI 岗位调度
 
