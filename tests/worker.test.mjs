@@ -12,6 +12,9 @@ function makeDb() {
     evidence: [],
     evidenceRevisions: [],
     audits: [],
+    importJobs: [],
+    importFiles: [],
+    importEvents: [],
     writes: 0,
     rateCount: 0,
   };
@@ -40,6 +43,29 @@ function makeDb() {
         bind(...values) { params = values; return this; },
         async first() {
           if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
+          if (sql.includes("SELECT id FROM people WHERE id = ? AND archived_at IS NULL")) {
+            const row = state.people.find((item) => item.id === params[0] && !item.archived_at);
+            return row ? { id: row.id } : null;
+          }
+          if (sql.includes("FROM ingestion_jobs") && sql.includes("idempotency_key = ?")) {
+            const row = state.importJobs.find((item) =>
+              item.person_id === params[0] && item.job_type === "import" &&
+              item.idempotency_key === params[1]
+            );
+            return row ? {
+              id: row.id, status: row.status, attempts: row.attempts,
+              maxAttempts: row.max_attempts, requestSha256: row.request_sha256,
+              createdAt: row.created_at, updatedAt: row.updated_at,
+            } : null;
+          }
+          if (sql.includes("FROM ingestion_file_manifest") && sql.includes("sha256 = ?")) {
+            const row = state.importFiles.find((item) =>
+              item.person_id === params[0] && item.sha256 === params[1] && !item.deleted_at
+            );
+            return row ? {
+              id: row.id, jobId: row.job_id, originalFilename: row.original_filename,
+            } : null;
+          }
           if (sql.includes("SELECT id FROM admin_users WHERE role = 'owner'")) {
             return state.admins.find((row) => row.role === "owner" && row.is_active === 1) || null;
           }
@@ -87,6 +113,34 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM ingestion_file_manifest WHERE job_id = ?")) {
+            return {
+              results: state.importFiles.filter((item) => item.job_id === params[0] && !item.deleted_at)
+                .sort((a, b) => a.created_at.localeCompare(b.created_at))
+                .map((item) => ({
+                  id: item.id, sourceKind: item.source_kind,
+                  originalFilename: item.original_filename, contentType: item.content_type,
+                  sizeBytes: item.size_bytes, sha256: item.sha256,
+                  objectKey: item.object_key, uploadStatus: item.upload_status,
+                })),
+            };
+          }
+          if (sql.includes("FROM ingestion_jobs j")) {
+            return {
+              results: state.importJobs.filter((job) => job.person_id === params[0] && job.job_type === "import")
+                .slice(-Number(params[1])).reverse().map((job) => {
+                  const files = state.importFiles.filter((file) => file.job_id === job.id && !file.deleted_at);
+                  return {
+                    id: job.id, status: job.status, attempts: job.attempts,
+                    maxAttempts: job.max_attempts, errorCode: job.error_code,
+                    createdAt: job.created_at, updatedAt: job.updated_at,
+                    fileCount: files.length,
+                    pendingUploadCount: files.filter((file) => file.upload_status === "pending_upload").length,
+                    totalBytes: files.reduce((sum, file) => sum + file.size_bytes, 0),
+                  };
+                }),
+            };
+          }
           if (sql.includes("FROM people p")) {
             let rows = [...state.people];
             if (!sql.includes("WHERE 1 = 1")) rows = rows.filter((row) => !row.archived_at);
@@ -179,7 +233,28 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
-          if (sql.startsWith("INSERT OR IGNORE INTO admin_users")) {
+          if (sql.startsWith("INSERT INTO ingestion_jobs")) {
+            state.importJobs.push({
+              id: params[0], person_id: params[1], job_type: "import",
+              status: "queued", input_object_ids_json: "[]", attempts: 0,
+              created_by: params[2], created_at: params[3], updated_at: params[4],
+              idempotency_key: params[5], request_sha256: params[6],
+              max_attempts: 3, available_at: params[7],
+            });
+          } else if (sql.startsWith("INSERT INTO ingestion_file_manifest")) {
+            state.importFiles.push({
+              id: params[0], person_id: params[1], job_id: params[2],
+              source_kind: params[3], origin: params[4], original_filename: params[5],
+              content_type: params[6], size_bytes: params[7], sha256: params[8],
+              object_key: params[9], upload_status: "pending_upload",
+              created_by: params[10], created_at: params[11], deleted_at: null,
+            });
+          } else if (sql.startsWith("INSERT INTO ingestion_job_events")) {
+            state.importEvents.push({
+              id: params[0], job_id: params[1], event_type: "created",
+              details_json: params[2], created_by: params[3], created_at: params[4],
+            });
+          } else if (sql.startsWith("INSERT OR IGNORE INTO admin_users")) {
             if (!state.admins.some((row) => row.email.toLowerCase() === String(params[1]).toLowerCase())) {
               state.admins.push({
                 id: params[0],
@@ -937,6 +1012,139 @@ test("admin mutations reject cross-origin requests", async () => {
   );
   assert.equal(response.status, 403);
   assert.equal(DB.state.people.length, 0);
+});
+
+
+test("admin can register import manifests with idempotency, deduplication, and job history", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-import", display_name: "导入测试人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+
+  const requestBody = {
+    idempotencyKey: "manifest-req-001",
+    files: [
+      {
+        sourceKind: "chat_text",
+        originalFilename: "chat-export.txt",
+        contentType: "text/plain",
+        sizeBytes: 4096,
+        sha256: "a".repeat(64),
+      },
+      {
+        sourceKind: "chat_image",
+        originalFilename: "screenshot.webp",
+        contentType: "image/webp",
+        sizeBytes: 8192,
+        sha256: "b".repeat(64),
+      },
+    ],
+  };
+  const post = (body, origin = "https://dev.example.test") => worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-import/imports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) },
+      body: JSON.stringify(body),
+    }),
+    env,
+    ownerContext,
+  );
+
+  let response = await post(requestBody);
+  assert.equal(response.status, 201);
+  let body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.idempotent, false);
+  assert.equal(body.uploadEnabled, false);
+  assert.equal(body.job.fileCount, 2);
+  assert.equal(body.job.pendingUploadCount, 2);
+  assert.equal(body.files.length, 2);
+  assert.ok(body.files.every((file) => file.uploadStatus === "pending_upload"));
+  assert.ok(body.files[0].objectKey.startsWith("people/person-import/imports/"));
+  assert.equal(DB.state.importJobs.length, 1);
+  assert.equal(DB.state.importFiles.length, 2);
+  assert.equal(DB.state.importEvents.length, 1);
+  assert.equal(DB.state.audits.at(-1).action, "import.manifest.create");
+
+  response = await post(requestBody);
+  assert.equal(response.status, 200);
+  body = await response.json();
+  assert.equal(body.idempotent, true);
+  assert.equal(body.job.id, DB.state.importJobs[0].id);
+  assert.equal(DB.state.importJobs.length, 1);
+  assert.equal(DB.state.importFiles.length, 2);
+
+  const mismatchedRetry = {
+    ...requestBody,
+    files: [{ ...requestBody.files[0], sha256: "c".repeat(64) }],
+  };
+  response = await post(mismatchedRetry);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "idempotency_key_reused_with_different_manifest");
+
+  response = await post({
+    idempotencyKey: "manifest-req-002",
+    files: [{ ...requestBody.files[0], originalFilename: "renamed-copy.txt" }],
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "duplicate_import_file");
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-import/imports"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const list = await response.json();
+  assert.equal(list.jobs.length, 1);
+  assert.equal(list.jobs[0].fileCount, 2);
+  assert.equal(list.jobs[0].pendingUploadCount, 2);
+  assert.equal(list.jobs[0].totalBytes, 12288);
+});
+
+test("import manifest API rejects cross-origin writes, invalid metadata, and archived people", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-import-guard", display_name: "导入保护测试", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  }, {
+    id: "person-import-archived", display_name: "已归档人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: "2026-12-26T10:00:00.000Z",
+  });
+  const body = {
+    idempotencyKey: "manifest-req-guard",
+    files: [{
+      sourceKind: "chat_text", originalFilename: "chat.txt", contentType: "text/plain",
+      sizeBytes: 100, sha256: "d".repeat(64),
+    }],
+  };
+  const request = (personId, payload = body, origin = "https://dev.example.test") => worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/" + personId + "/imports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) },
+      body: JSON.stringify(payload),
+    }),
+    env,
+    ownerContext,
+  );
+
+  let response = await request("person-import-guard", body, "https://attacker.example");
+  assert.equal(response.status, 403);
+  response = await request("person-import-guard", { ...body, unexpected: true });
+  assert.equal(response.status, 400);
+  response = await request("person-import-archived");
+  assert.equal(response.status, 404);
+  response = await request("person-does-not-exist");
+  assert.equal(response.status, 404);
+  assert.equal(DB.state.importJobs.length, 0);
+  assert.equal(DB.state.importFiles.length, 0);
+  assert.equal(DB.state.importEvents.length, 0);
 });
 
 test("public AI, sharing, and storage APIs stay unavailable", async () => {
