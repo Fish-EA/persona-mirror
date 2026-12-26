@@ -263,12 +263,15 @@ function makeDb() {
             }
             return { success: true, meta: { changes: 0 } };
           } else if (sql.startsWith("INSERT INTO storage_objects")) {
-            state.storageObjects.push({
-              id: params[0], person_id: params[1], provider: params[2],
-              bucket_name: params[3], object_key: params[4],
-              original_filename: params[5], content_type: params[6],
-              size_bytes: params[7], sha256: params[8], encryption_mode: params[9],
-              created_by: params[10], created_at: params[11],
+            const row = state.importFiles.find((item) =>
+              item.id === params[5] && item.storage_object_id === params[6] && item.upload_status === "uploaded"
+            );
+            if (row) state.storageObjects.push({
+              id: params[0], person_id: row.person_id, provider: params[1],
+              bucket_name: params[2], object_key: row.object_key,
+              original_filename: row.original_filename, content_type: row.content_type,
+              size_bytes: row.size_bytes, sha256: row.sha256, encryption_mode: "server",
+              created_by: params[3], created_at: params[4],
             });
           } else if (sql.startsWith("INSERT INTO ingestion_job_events") && sql.includes("'upload_completed'")) {
             const row = state.importFiles.find((item) =>
