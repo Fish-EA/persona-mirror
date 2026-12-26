@@ -133,9 +133,9 @@
 - 删除失败会进入 pending，由每 5 分钟 scheduled() 最多回收 25 个待清理文件，指数退避从 30 秒起步、封顶 30 分钟。404 作为对象已不存在处理。
 - queued 任务最后一个活动文件被删除后自动取消；running 任务拒绝删除。删除并发上传时，上传完成 SQL 也会检查 deletion_status，避免对象被删除后重新写成 uploaded。
 - UI 为每个活动文件增加删除操作，显示清理待完成状态和已删除历史。此操作仅清理原始文件对象，不删除已形成的证据内容或 revision 历史。
-- CI：commit 693e92a44514199902fc7f9d62647e4d60467fdc，run 52007232327 成功；全部测试与独立 HTML build 通过。
+- CI：删除逻辑 commit 693e92a44514199902fc7f9d62647e4d60467fdc / run 52007232327 成功；状态 UI 收尾 commit 438a63acca06060ed47c761fad379197885e9461 / run 52007639476 成功；全部测试与独立 HTML build 通过。
 - 真实 D1 migration 0005 已应用并记录 checksum；10 条新增 SQL EXPLAIN 全部 rows_written=0。真实 Tigris DELETE 与浏览器 Access E2E 尚未执行。
-- Worker Version 20：ID 5915fa51-1d84-4355-97cb-cc65f5a0798e；Deployment ID c87bbd86-3f68-4bac-8936-2bebe99a5bf8，100% 流量。原 D1、8 个 Secret binding、Cron、Access 与关闭中的 workers.dev/Preview 设置保持不变。
+- Worker Version 21：ID 5266d330-49c1-4d6f-9adc-bf53084b4b4d；Deployment ID 0c69d409-82f1-4564-a99f-1d34dcd9ec81，100% 流量。导入任务状态、删除重试提示已修正；原 D1、8 个 Secret binding、Cron、Access 与关闭中的 workers.dev/Preview 设置保持不变。
 
 ## AI 岗位调度
 
