@@ -737,8 +737,75 @@ test("evidence correction requires a reason, corrected state for content changes
 
   response = await post({ verificationState: "verified", changeReason: "跨来源请求" }, "https://attacker.example");
   assert.equal(response.status, 403);
+
+  response = await post({ verificationState: "verified", changeReason: "缺少 Origin" }, null);
+  assert.equal(response.status, 403);
+
   assert.equal(DB.state.evidenceRevisions.length, 2); // Original snapshot + one valid state change.
   assert.equal(DB.state.audits.length, 1);
+});
+
+test("archived people and inconsistent revision histories cannot be corrected", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.admins.push({
+    id: "admin-owner", email: "owner@example.com", role: "owner",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  DB.state.people.push(
+    {
+      id: "person-archived", display_name: "已归档人物", notes: "",
+      created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+      archived_at: "2026-12-26T10:00:00.000Z",
+    },
+    {
+      id: "person-inconsistent", display_name: "历史异常人物", notes: "",
+      created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+      archived_at: null,
+    },
+  );
+  DB.state.evidence.push(
+    {
+      id: "evidence-archived", person_id: "person-archived", source_type: "manual_note",
+      speaker: "", excerpt: "已归档证据", context_text: "", occurred_at: null,
+      verification_state: "unreviewed", current_revision_number: 1,
+      provenance_json: "{}", created_at: "2026-12-26T10:00:00.000Z",
+      updated_at: "2026-12-26T10:00:00.000Z", deleted_at: null,
+    },
+    {
+      id: "evidence-inconsistent", person_id: "person-inconsistent", source_type: "manual_note",
+      speaker: "", excerpt: "修订历史不连续", context_text: "", occurred_at: null,
+      verification_state: "unreviewed", current_revision_number: 3,
+      provenance_json: "{}", created_at: "2026-12-26T10:00:00.000Z",
+      updated_at: "2026-12-26T10:00:00.000Z", deleted_at: null,
+    },
+  );
+  DB.state.evidenceRevisions.push(
+    {
+      id: "revision-inconsistent-1", evidence_id: "evidence-inconsistent", revision_number: 1,
+      snapshot_json: JSON.stringify({ excerpt: "修订历史不连续" }), change_reason: "原始版本",
+      created_at: "2026-12-26T10:00:00.000Z",
+    },
+  );
+
+  const request = (personId, evidenceId) => worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/" + personId + "/evidence/" + evidenceId + "/revisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Origin": "https://dev.example.test" },
+      body: JSON.stringify({ verificationState: "verified", changeReason: "核验来源" }),
+    }),
+    env,
+    ownerContext,
+  );
+
+  let response = await request("person-archived", "evidence-archived");
+  assert.equal(response.status, 404);
+
+  response = await request("person-inconsistent", "evidence-inconsistent");
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "evidence_revision_history_inconsistent");
+  assert.equal(DB.state.evidenceRevisions.length, 1);
+  assert.equal(DB.state.audits.length, 0);
 });
 
 test("admin can edit a person and the change is audited", async () => {
