@@ -3,7 +3,32 @@ import assert from "node:assert/strict";
 import worker from "../src/worker.mjs";
 
 function makeDb() {
-  const state = { admins: [], people: [], audits: [], writes: 0, rateCount: 0 };
+  const state = {
+    admins: [],
+    people: [],
+    profiles: [],
+    evidence: [],
+    audits: [],
+    writes: 0,
+    rateCount: 0,
+  };
+
+  function asPerson(row) {
+    const evidence = state.evidence.filter((item) => item.person_id === row.id && !item.deleted_at);
+    return {
+      id: row.id,
+      displayName: row.display_name,
+      notes: row.notes,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      archivedAt: row.archived_at || null,
+      profileCount: state.profiles.filter((item) => item.person_id === row.id && !item.archived_at).length,
+      evidenceCount: evidence.length,
+      unreviewedEvidenceCount: evidence.filter((item) => item.verification_state === "unreviewed").length,
+      latestEvidenceAt: evidence.map((item) => item.created_at).sort().at(-1) || null,
+    };
+  }
+
   const db = {
     state,
     prepare(sql) {
@@ -22,10 +47,43 @@ function makeDb() {
             state.rateCount += 1;
             return { request_count: state.rateCount };
           }
+          if (sql.includes("FROM people p WHERE p.id = ?")) {
+            const row = state.people.find((item) => item.id === params[0]);
+            if (!row || (sql.includes("p.archived_at IS NULL") && row.archived_at)) return null;
+            return asPerson(row);
+          }
           return null;
         },
         async all() {
-          if (sql.includes("FROM people")) return { results: [...state.people] };
+          if (sql.includes("FROM people p")) {
+            let rows = [...state.people];
+            if (!sql.includes("WHERE 1 = 1")) rows = rows.filter((row) => !row.archived_at);
+            if (sql.includes("instr(lower(")) {
+              const needle = String(params[0] || "").toLowerCase();
+              rows = rows.filter((row) => (row.display_name + " " + row.notes).toLowerCase().includes(needle));
+            }
+            return { results: rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(asPerson).slice(0, 100) };
+          }
+          if (sql.includes("FROM persona_profiles")) {
+            return {
+              results: state.profiles
+                .filter((row) => row.person_id === params[0] && !row.archived_at)
+                .map((row) => ({
+                  id: row.id,
+                  title: row.title,
+                  currentRevisionId: row.current_revision_id || null,
+                  createdAt: row.created_at,
+                  updatedAt: row.updated_at,
+                })),
+            };
+          }
+          if (sql.includes("FROM evidence_items") && sql.includes("GROUP BY verification_state")) {
+            const grouped = new Map();
+            for (const item of state.evidence.filter((row) => row.person_id === params[0] && !row.deleted_at)) {
+              grouped.set(item.verification_state, (grouped.get(item.verification_state) || 0) + 1);
+            }
+            return { results: [...grouped].map(([verificationState, itemCount]) => ({ verificationState, itemCount })) };
+          }
           return { results: [] };
         },
         async run() {
@@ -48,11 +106,32 @@ function makeDb() {
               notes: params[2],
               created_at: params[3],
               updated_at: params[4],
+              archived_at: null,
             });
+          } else if (sql.startsWith("UPDATE people SET display_name")) {
+            const row = state.people.find((item) => item.id === params[3]);
+            if (row && !row.archived_at) {
+              row.display_name = params[0];
+              row.notes = params[1];
+              row.updated_at = params[2];
+            }
+          } else if (sql.startsWith("UPDATE people SET archived_at = NULL")) {
+            const row = state.people.find((item) => item.id === params[1]);
+            if (row) { row.archived_at = null; row.updated_at = params[0]; }
+          } else if (sql.startsWith("UPDATE people SET archived_at = ?")) {
+            const row = state.people.find((item) => item.id === params[2]);
+            if (row) { row.archived_at = params[0]; row.updated_at = params[1]; }
           } else if (sql.startsWith("INSERT INTO audit_log")) {
-            state.audits.push({ id: params[0], actor_id: params[1], action: "person.create", target_id: params[2] });
+            const parameterizedAction = sql.includes("VALUES (?, ?, ?, 'person'");
+            const actionMatch = sql.match(/VALUES \\(\\?, \\?, '([^']+)'/);
+            state.audits.push({
+              id: params[0],
+              actor_id: params[1],
+              action: parameterizedAction ? params[2] : actionMatch?.[1],
+              target_id: parameterizedAction ? params[3] : params[2],
+            });
           }
-          return { success: true };
+          return { success: true, meta: { changes: 1 } };
         },
       };
     },
@@ -144,8 +223,125 @@ test("owner can bootstrap, list people, and create a person through protected AP
   assert.equal(response.status, 201);
   const body = await response.json();
   assert.equal(body.person.displayName, "测试档案");
+  assert.equal(body.person.evidenceCount, 0);
   assert.equal(DB.state.people.length, 1);
   assert.equal(DB.state.audits.length, 1);
+});
+
+test("admin can search people and read profile and evidence summaries", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-1", display_name: "林同学", notes: "来自访谈",
+    created_at: "2026-12-26T10:00:00.000Z", updated_at: "2026-12-26T10:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.profiles.push({
+    id: "profile-1", person_id: "person-1", title: "主档案",
+    current_revision_id: "revision-1", created_at: "2026-12-26T10:00:00.000Z",
+    updated_at: "2026-12-26T10:00:00.000Z", archived_at: null,
+  });
+  DB.state.evidence.push(
+    { person_id: "person-1", verification_state: "unreviewed", created_at: "2026-12-26T10:01:00.000Z" },
+    { person_id: "person-1", verification_state: "verified", created_at: "2026-12-26T10:02:00.000Z" },
+  );
+
+  let response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people?q=林同学"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const list = await response.json();
+  assert.equal(list.people.length, 1);
+  assert.equal(list.people[0].evidenceCount, 2);
+  assert.equal(list.people[0].unreviewedEvidenceCount, 1);
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-1"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const detail = await response.json();
+  assert.equal(detail.person.id, "person-1");
+  assert.equal(detail.profiles[0].currentRevisionId, "revision-1");
+  assert.deepEqual(detail.evidenceSummary, {
+    total: 2, unreviewed: 1, verified: 1, corrected: 0, rejected: 0,
+  });
+});
+
+test("admin can edit a person and the change is audited", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-2", display_name: "旧名称", notes: "旧备注",
+    created_at: "2026-12-26T10:00:00.000Z", updated_at: "2026-12-26T10:00:00.000Z",
+    archived_at: null,
+  });
+
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-2", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "Origin": "https://dev.example.test" },
+      body: JSON.stringify({ displayName: "新名称", notes: "已校正" }),
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.person.displayName, "新名称");
+  assert.equal(body.person.notes, "已校正");
+  assert.equal(DB.state.audits.at(-1).action, "person.update");
+});
+
+test("archive hides a person without deleting it and restore makes it visible again", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-3", display_name: "待归档档案", notes: "",
+    created_at: "2026-12-26T10:00:00.000Z", updated_at: "2026-12-26T10:00:00.000Z",
+    archived_at: null,
+  });
+
+  let response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-3/archive", {
+      method: "POST",
+      headers: { "Origin": "https://dev.example.test" },
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  assert.ok(DB.state.people[0].archived_at);
+  assert.equal(DB.state.audits.at(-1).action, "person.archive");
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people"),
+    env,
+    ownerContext,
+  );
+  assert.equal((await response.json()).people.length, 0);
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people?includeArchived=1"),
+    env,
+    ownerContext,
+  );
+  assert.equal((await response.json()).people.length, 1);
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-3/restore", {
+      method: "POST",
+      headers: { "Origin": "https://dev.example.test" },
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(DB.state.people[0].archived_at, null);
+  assert.equal(DB.state.audits.at(-1).action, "person.restore");
 });
 
 test("admin mutations reject cross-origin requests", async () => {
