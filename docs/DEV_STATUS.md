@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库未写入；main 未修改；没有创建 PR 或合并。
-- GitHub Actions 最近一轮测试、独立 HTML 构建均通过。
+- 最近一次完整 CI：commit 6e5f36dc99b3a01c52080bda4533a6dae572b7ea，46 项测试全部通过，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已经应用的迁移不修改，后续追加新迁移。
 
 ## Cloudflare 开发资源
@@ -17,7 +17,7 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行并核对，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api，绑定开发 D1。
-- 当前 Worker 版本已包含 Cloudflare Access 管理员身份校验和基础档案 API；部署版本 ID：3190c809-7cf5-46b4-bd9b-4b78dbe78d9f。
+- 当前已部署 Worker 版本仍为既有管理基础版本（部署版本 ID：3190c809-7cf5-46b4-bd9b-4b78dbe78d9f）；本轮扩展的档案管理 API 仅提交在 GitHub 开发分支，尚未上传或部署到 Cloudflare。
 - 上传仅替换 Worker 模块代码；已复核原 D1 绑定与 6 个 Tigris Secret 绑定仍存在。
 - Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由，没有开放公网入口。
 - 最近一次 Secret 更新已生成并部署新的 Worker 版本，D1 与 Tigris 绑定保持存在。
@@ -27,16 +27,31 @@
 - Access 策略 Persona Mirror - Owner Only（ID：bd5907d0-bfa6-4c6f-b027-1be2f7c10083）只允许指定的 Owner 邮箱，登录提供方限制为 Cloudflare Account Members，Access 会话时长 8 小时。
 - Worker 级 Access 保护已在配置层建立；真正的浏览器登录端到端验收尚待有可用访问域名后进行。workers.dev、Preview、自定义域名与 DNS 仍均未启用，因此没有公网入口。
 
-## 管理员身份验证
+## 管理员身份验证与档案管理 API
 
 - Worker 管理 API 使用 Cloudflare Access 提供的运行时身份（ctx.access.getIdentity()），不信任客户端自行提交的邮箱或未验证 JWT。
 - 应用层要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
 - 仅配置的 Owner 可以在首次登录时建立首个管理员记录；其他邮箱不能自行提升权限。
 - Owner 与邮箱白名单已写入 Worker Secrets；只有 Cloudflare Access 运行时提供可信身份且邮箱精确匹配后，管理员 API 才会放行。
 - 当前实现包含 Cloudflare Access + 应用层邮箱白名单；独立应用密码 / 二次验证尚未实现，因此正式开放前仍需安全验收。
-- 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员小时写入限额和审计记录。
-- 当前先提供 /api/admin/me 与基础档案列表/创建 API；朋友分享、AI 生成和对象存储操作路由仍未开放。
+- 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员每小时 40 次写入限额和审计记录。
+- 已部署 Worker 仍只提供 /api/admin/me 与基础档案列表/创建接口。
+- 开发分支新增但尚未部署的档案管理 API：
+  - GET /api/admin/people：支持 q 搜索、默认隐藏归档项；includeArchived=1 可列出归档项，单次最多 100 条。
+  - GET /api/admin/people/:id：返回人物档案概况、关联人格档案列表和证据核验状态汇总。
+  - PATCH /api/admin/people/:id：编辑显示名称与备注。
+  - POST /api/admin/people/:id/archive 和 /restore：软归档与恢复，不删除关联证据或历史版本。
+- 编辑、归档和恢复均写入 append-only audit_log；列表与详情不返回原始上传文件内容。
+- 本轮没有新增或修改 D1 迁移；CI 的模拟 D1 测试通过，但扩展 API 尚未在真实 D1 上端到端验收。
+- 「采集室」前端页面尚未实现；后续需先确定它如何在同一 Worker 的 Access 保护下提供静态资源，再开始接入前端。
+- 朋友分享、AI 生成和对象存储操作路由仍未开放。
 - Worker 级 Access 规则会保护此 Worker 后续关联的路由、Custom Domain 和 workers.dev 地址；将来绑定 fishe.qzz.io 时无需为该 Worker 再创建一套重复的 Worker 级保护规则。
+
+## AI 岗位调度
+
+- src/ai/role-router.mjs 已提供五类岗位的能力门槛、上下文限制、质量/均衡/成本策略和手动覆盖逻辑。
+- 岗位调度尚未接入实际生成流水线或管理界面；模型目录也尚无真实模型配置和调用基准。
+- 未经实测的模型评分仅作估算，不代表质量保证。
 
 ## 对象存储
 
