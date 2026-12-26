@@ -2,6 +2,8 @@
 -- Additive only: migrations 0001 and 0002 are already applied and must not be edited.
 
 ALTER TABLE ingestion_jobs ADD COLUMN idempotency_key TEXT;
+ALTER TABLE ingestion_jobs ADD COLUMN request_sha256 TEXT
+  CHECK (request_sha256 IS NULL OR (length(request_sha256) = 64 AND request_sha256 NOT GLOB '*[^a-f0-9]*'));
 ALTER TABLE ingestion_jobs ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3
   CHECK (max_attempts BETWEEN 1 AND 10);
 ALTER TABLE ingestion_jobs ADD COLUMN available_at TEXT NOT NULL
