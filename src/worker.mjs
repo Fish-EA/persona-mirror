@@ -848,6 +848,9 @@ async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, f
   try {
     await DB.batch([
       DB.prepare(
+        "UPDATE ingestion_file_manifest SET upload_status = 'failed' WHERE id = ? AND upload_status IN ('pending_upload','failed') AND deleted_at IS NULL",
+      ).bind(fileId),
+      DB.prepare(
         "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at) VALUES (?, ?, 'upload_failed', ?, ?, ?)",
       ).bind(
         crypto.randomUUID(), jobId,
@@ -878,6 +881,7 @@ async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, f
 }
 
 async function handlePersonImportUpload(request, env, admin, url, personId, fileId) {
+  let storedObjectKey = null;
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
   }
@@ -936,6 +940,22 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
     }
 
     const startedAt = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at) VALUES (?, ?, 'upload_started', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(), file.jobId,
+        JSON.stringify({ fileId, declaredSize, contentType: file.contentType }),
+        admin.id, startedAt,
+      ),
+      env.DB.prepare(
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'import.file.upload_started', 'ingestion_file', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(), admin.id, fileId,
+        JSON.stringify({ personId, jobId: file.jobId, sizeBytes: declaredSize }),
+        startedAt,
+      ),
+    ]);
     const result = await uploadAndVerifyObject({
       env,
       objectKey: file.objectKey,
@@ -945,7 +965,9 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       sha256: file.sha256,
     });
 
+    storedObjectKey = file.objectKey;
     if (!result.ok) {
+      storedObjectKey = null;
       await recordImportUploadFailure(
         env.DB, admin.id, personId, fileId, file.jobId, result, startedAt,
       );
@@ -1014,9 +1036,11 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       try {
         await deleteStoredObject({ env, objectKey: file.objectKey });
       } catch {}
+      storedObjectKey = null;
       return json({ ok: false, error: "import_file_changed_concurrently" }, 409);
     }
 
+    storedObjectKey = null;
     return json({
       ok: true,
       alreadyUploaded: false,
@@ -1031,6 +1055,9 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       },
     }, 200);
   } catch {
+    if (storedObjectKey) {
+      try { await deleteStoredObject({ env, objectKey: storedObjectKey }); } catch {}
+    }
     return json({ ok: false, error: "database_or_storage_unavailable" }, 503);
   }
 }
