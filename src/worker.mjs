@@ -850,9 +850,11 @@ async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, f
       DB.prepare(
         "UPDATE ingestion_file_manifest SET upload_status = 'failed' WHERE id = ? AND upload_status IN ('pending_upload','failed') AND deleted_at IS NULL",
       ).bind(fileId),
-      DB.prepare(
-        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at) VALUES (?, ?, 'upload_failed', ?, ?, ?)",
-      ).bind(
+      DB.prepare([
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+        "SELECT ?, ?, 'upload_failed', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND upload_status = 'failed')",
+      ].join(" ")).bind(
         crypto.randomUUID(), jobId,
         JSON.stringify({
           fileId,
@@ -860,11 +862,13 @@ async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, f
           error: failure.error || "upload_failed",
           upstreamStatus: Number.isInteger(failure.status) ? failure.status : null,
         }),
-        adminId, now,
+        adminId, now, fileId,
       ),
-      DB.prepare(
-        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'import.file.upload_failed', 'ingestion_file', ?, ?, ?)",
-      ).bind(
+      DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, ?, 'import.file.upload_failed', 'ingestion_file', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND upload_status = 'failed')",
+      ].join(" ")).bind(
         crypto.randomUUID(), adminId, fileId,
         JSON.stringify({
           personId,
@@ -872,7 +876,7 @@ async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, f
           stage: failure.stage || "unknown",
           error: failure.error || "upload_failed",
         }),
-        now,
+        now, fileId,
       ),
     ]);
   } catch {
@@ -1033,10 +1037,26 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
 
     const batch = await env.DB.batch(statements);
     if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
-      try {
-        await deleteStoredObject({ env, objectKey: file.objectKey });
-      } catch {}
-      storedObjectKey = null;
+      const current = await env.DB.prepare(
+        "SELECT upload_status AS uploadStatus, storage_object_id AS storageObjectId FROM ingestion_file_manifest WHERE id = ? AND person_id = ? AND deleted_at IS NULL LIMIT 1",
+      ).bind(fileId, personId).first();
+      if (current?.uploadStatus === "uploaded" && current.storageObjectId) {
+        storedObjectKey = null;
+        return json({
+          ok: true,
+          alreadyUploaded: true,
+          file: {
+            id: fileId,
+            storageObjectId: current.storageObjectId,
+            sizeBytes: file.sizeBytes,
+            contentType: file.contentType,
+            sha256: file.sha256,
+            uploadStatus: "uploaded",
+          },
+        });
+      }
+      const cleanup = await deleteStoredObject({ env, objectKey: file.objectKey });
+      if (cleanup.ok) storedObjectKey = null;
       return json({ ok: false, error: "import_file_changed_concurrently" }, 409);
     }
 
