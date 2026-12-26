@@ -366,6 +366,7 @@ export const ADMIN_JS = String.raw`(() => {
     updateStats();
 
     if (state.loading) {
+      list.hidden = false;
       list.append(element("div", "empty-state", "正在载入…"));
       empty.hidden = true;
       return;
