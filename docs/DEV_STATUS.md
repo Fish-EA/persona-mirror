@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 1101be222332a8b3281bd90cbf611a722ac30a0b，50 项测试全部通过，独立 HTML 构建通过。
+- 最新完整 CI：commit 15ccead167195bb5b0a6c21719664add53870cdc，52 项测试全部通过，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -17,20 +17,19 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：579e47f1-95da-4fe1-a6e7-b4cb4c172bbc。
-- 当前 Deployment ID：ca4c31fd-0bae-4e65-b7d3-e88dd305235d，流量比例 100%。
+- 当前生效 Worker Version ID：a33e835d-86b8-480b-b716-1c9976986c2e。
+- 当前 Deployment ID：6e06eaee-83b6-40a6-9eca-92dc29ac68f8，流量比例 100%。
 - 本次上传模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
 - workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
-- 现有 Worker-level Cloudflare Access 应用仍关联该 Worker；没有修改 Access 规则或允许邮箱。
 
 ## Cloudflare Access 与管理员身份
 
 - Zero Trust 组织登录域：little-dream-42d6.cloudflareaccess.com。
 - Access 应用：Persona Mirror - Development Worker，ID：ff912356-f497-481d-abf5-b37218a48242，destination type 为 worker，指向当前 Worker。
 - Access 策略：Persona Mirror - Owner Only，ID：bd5907d0-bfa6-4c6f-b027-1be2f7c10083；只允许用户指定的 Owner 邮箱，IdP 限定为 Cloudflare Account Members，会话时长 8 小时。
-- Worker 还会使用 ctx.access.getIdentity() 获取平台验证身份，并与 ADMIN_OWNER_EMAIL / ADMIN_EMAIL_ALLOWLIST 做精确邮箱匹配。
+- Worker 使用 ctx.access.getIdentity() 获取平台验证身份，并与 ADMIN_OWNER_EMAIL / ADMIN_EMAIL_ALLOWLIST 做精确邮箱匹配。
 - 首个 Owner 仅在首次通过 Access 的管理员请求时 bootstrap；真实 D1 当前 admin_users 记录数为 0，尚未发生浏览器端登录，因此 bootstrap 尚未触发。
 - 当前方案依赖 Cloudflare Access + 应用层邮箱白名单；独立应用密码或应用层 MFA 尚未实现，正式公开入口前仍需完成安全验收。
 - 所有管理写操作要求 Origin 与请求 URL 的 origin 完全一致；缺失或不匹配的 Origin 会被拒绝。若 Sec-Fetch-Site 存在，也必须为 same-origin。
@@ -38,20 +37,23 @@
 
 ## 「采集室」管理界面与 API
 
-- 管理页面已部署在同一个受 Worker-level Access 保护的 Worker：/admin、/admin/styles.css、/admin/app.js。
+- 管理页面由同一个受 Worker-level Access 保护的 Worker 提供：/admin、/admin/styles.css、/admin/app.js。
 - 源码位于 src/admin/assets.mjs；未修改原有 public/index.html、问卷入口或独立 HTML 构建逻辑。
 - 页面和 CSS/JS 静态资源请求均再次执行应用层管理员身份校验；使用严格同源 CSP、no-store、noindex，不加载第三方脚本。
-- 当前界面支持移动端人物档案列表、关键词搜索、新建、查看详情、编辑名称/备注、软归档与恢复；显示人格档案和证据数量、待核验数量。
-- UI 通过 DOM textContent 写入数据，不使用档案数据构造 innerHTML。
-- 搜索请求带有递增序号；旧请求晚返回时会被忽略，避免旧结果覆盖新搜索结果。
-- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore。
+- 人物工作台支持移动端列表、搜索、新建、详情、编辑名称/备注、软归档与恢复。
+- 人物详情显示关联人格档案、证据条目数与待核验数。
+- 证据只读面板支持按关键词和核验状态筛选、游标分页；每条展示来源类型、发言人、片段预览、发生时间、核验状态与修订次数。
+- 证据列表每页默认 50 条，最大 100 条；查询排除已删除项目，搜索范围为发言人、证据片段和上下文，但 API 不返回完整 context_text 或 provenance_json。
+- 证据面板目前只读，不提供覆盖原始内容的编辑操作；后续校正必须以新增 evidence_revision 的方式实现。
+- UI 通过 DOM textContent 写入数据，不使用档案/证据数据构造 innerHTML；快速连续搜索的旧请求不会覆盖新结果。
+- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence。
 - 档案归档为软归档，不删除关联证据或人格历史；档案编辑只允许修改名称和备注。
-- CI：50 项测试全部通过，覆盖管理员鉴权、管理页面/静态资源认证、CSP、档案 API、跨来源/缺失 Origin 拒绝，以及搜索竞态保护的静态检查；独立 HTML 构建通过。
+- CI 最新为 52 项测试全部通过，覆盖管理员鉴权、页面/资源认证、CSP、档案管理、CSRF Origin 校验、证据筛选/分页/修订计数和独立 HTML 构建。
 
 ## 真实 D1 验证边界
 
-- 已用 Cloudflare D1 API 只读核对两条 migration ledger 记录、核心表结构及管理 API 使用的 SQL 查询。
-- 档案搜索列表、人格档案列表、证据核验汇总三类查询均在真实 D1 上成功执行；探测 ID 为不存在的临时字符串，未读取个人资料。
+- 已用 Cloudflare D1 API 只读核对两条 migration ledger 记录、核心表结构，以及人物/人格/证据 API 涉及的 SQL 查询。
+- 档案列表、人格档案列表、证据核验汇总，以及证据基础列表/筛选/分页 SQL 均在真实 D1 上成功执行；探测使用不存在的临时 ID，未读取个人资料。
 - 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、audit_log=0、admin_users=0。
 - 本轮没有新增/修改 D1 migration，也没有写入、创建或删除任何真实人物、证据、管理员或审计记录。
 - 真实 D1 CRUD/审计端到端、浏览器 UI 交互和 Access 登录流程尚未完成，因为 workers.dev、Preview、Routes、Custom Domain 与 DNS 仍关闭，没有可访问的浏览器入口。
