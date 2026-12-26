@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getStorageConfiguration, getStorageStatus } from "../src/storage/provider.mjs";
 import { createPresignedObjectUrl } from "../src/storage/s3-presign.mjs";
-import { uploadAndVerifyObject } from "../src/storage/object-operations.mjs";
+import { deleteStoredObject, uploadAndVerifyObject } from "../src/storage/object-operations.mjs";
 
 const env = {
   STORAGE_PROVIDER: "tigris",
@@ -204,33 +204,21 @@ test("rejects a mismatched storage checksum and removes any partial object", asy
   assert.deepEqual(calls, ["PUT", "DELETE"]);
 });
 
-test("deletes an uploaded object through a short-lived signed DELETE", async () => {
-  let target;
-  const result = await uploadAndVerifyObject({
+test("deletes an object through a short-lived signed DELETE", async () => {
+  let targetUrl;
+  let targetMethod;
+  const result = await deleteStoredObject({
     env,
     objectKey: "people/test-person/imports/test-file/" + "b".repeat(64),
-    body: new Blob(["tiny"]).stream(),
-    sizeBytes: 4,
-    contentType: "text/plain",
-    sha256: createHash("sha256").update("tiny").digest("hex"),
-    fetchImpl: async (_url, init) => {
-      if (init.method === "PUT") return new Response(null, { status: 200 });
-      if (init.method === "HEAD") return new Response(null, {
-        status: 200,
-        headers: {
-          "content-length": "4",
-          "content-type": "text/plain",
-          "x-amz-meta-sha256": createHash("sha256").update("tiny").digest("hex"),
-        },
-      });
-      if (init.method === "DELETE") {
-        target = init.method;
-        return new Response(null, { status: 204 });
-      }
-      throw new Error("unexpected method");
+    fetchImpl: async (url, init) => {
+      targetUrl = String(url);
+      targetMethod = init.method;
+      return new Response(null, { status: 204 });
     },
     now: NOW,
   });
   assert.equal(result.ok, true);
-  assert.equal(target, undefined);
+  assert.equal(targetMethod, "DELETE");
+  assert.equal(new URL(targetUrl).hostname, "persona-mirror-dev.t3.storage.dev");
+  assert.equal(new URL(targetUrl).searchParams.get("X-Amz-Expires"), "120");
 });
