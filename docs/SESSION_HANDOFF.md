@@ -138,6 +138,13 @@ Cloudflare 账户名称：`Fish`
 
 完整设计见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。该文件是政策与设计草案，不代表已经实现。
 
+**AI 服务商目标架构补充：**
+- 分享链接答题者只填写问卷，不配置或选择 AI 服务商和密钥。
+- 管理员在后台管理服务商凭据、模型目录、预算和默认策略；分享者可在管理员批准范围内为人物/分享任务选择策略或模型覆盖；未选时继承项目默认值。
+- 后台 role-router 按岗位的能力门槛、上下文、基准和成本挑选模型；无合格模型时停止，不静默降级。Key 只存服务端。
+- 当前 `src/ai/role-router.mjs` 只是独立模块，未接入真实生成流水线、服务商目录或密钥管理。
+- 详见 `docs/AI_PROVIDER_AND_ROLE_ROUTING.md`。独立 SOULPRINT 的用户自配模型模式不是未来分享链接的数据流。
+
 **2026-12-27 第一轮只读数据盘点已完成：**
 - 当前 Worker 管理 API 的人物写入入口、定时任务写入路径、D1 关联表和 audit_log target_type 对应关系已盘点。
 - 当前 Worker 没有 public share / survey submit 路由；`share_links` 与 `survey_submissions` 仅为预建表。
@@ -148,7 +155,8 @@ Cloudflare 账户名称：`Fish`
 - 当前只读；没有 migration 0006，没有数据库写入、Tigris 网络操作或 Worker 部署。
 - 供应商补充核实：Tigris 官方支持 ListObjectsV2（前缀/分页）和 ListObjectVersions；当前项目源码尚未接入这些接口。
 - Tigris Soft Delete 若启用，普通 DELETE 仅将对象变成可恢复版本（保留 7–90 天，首次启用默认 7 天）；永久 purge 必须按 versionId 执行，带 `X-Tigris-Soft-Delete: true`。Snapshot Bucket 的在线删除不会清理旧快照；Object Lock / Legal Hold 可能阻止 purge。
-- 当前真实 Bucket 的 Soft Delete、retention、Snapshot、Object Lock / Legal Hold 设置尚未核验。当前单文件 `deletion_status='deleted'` 仅代表常规 DELETE 成功/404，不表示所有副本永久清除。
+- 当前真实 Bucket 的 Soft Delete、retention、Snapshot、Object Lock / Legal Hold 设置尚未核验。
+- 用户目前在 Tigris 控制台找不到此前所说的设置；不要重复要求用户手动搜索。官方文档显示 Soft Delete 位于 Bucket Settings / Data Management；Snapshot 是 Storage Settings 的 Bucket Type；Object Lock 依赖 Snapshot，已有 Bucket 的启用通常走 CLI/API，控制台开关主要出现在新建 Bucket。实际配置仍未知，后续优先通过只读 API / CLI 查询，不改设置。当前单文件 `deletion_status='deleted'` 仅代表常规 DELETE 成功/404，不表示所有副本永久清除。
 - Snapshot Bucket 的普通无 versionId DELETE 只创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 与所有快照中清掉该版本。若同时启用 Soft Delete，还需永久 purge。Tigris 官方可用 ListBuckets + `X-Tigris-Snapshot` 列举快照，并用 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查某个快照。
 - D1 Time Travel：当前 D1 version=production 支持；Free 计划保留 7 天 / Paid 30 天，实际账户计划未知。恢复旧时间点会原地覆盖并可能复活已擦除资料；需要讨论非逐人化的全局恢复水位。
 - 当前 Worker Logs 持久化、10% 采样、query-string redaction 开启；Cloudflare 官方说明 Workers Logs 最长 7 天。Invocation Logs 包含 URL/path/headers、不包含 body；无 console 自定义日志不等于没有平台 Invocation Logs。
