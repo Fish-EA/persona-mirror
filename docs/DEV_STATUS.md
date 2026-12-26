@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 81f18e3f3aba9c07a79f67fec1de0885d4520dff，GitHub Actions run 52005919519 成功；全部测试与独立 HTML 构建均通过。
+- 最新完整 CI：commit 693e92a44514199902fc7f9d62647e4d60467fdc，GitHub Actions run 52007232327 成功；全部测试与独立 HTML 构建均通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -17,13 +17,14 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。\n- 迁移 0003 已执行，checksum：sha256:5b538e966264db4c541bd2362d5d4a75a5b919e235407abe3c1f6eb341b67f8c。
 - 迁移 0004 已执行，checksum：sha256:42dc74751d14e29eace53207e0091865dc64942e9a713ef085b51c5f4ba3fae2。
+- 迁移 0005 已执行，checksum：sha256:2a54a20df790b987bfcae5e13554d22ccc975fef2b21c161b5dd08d49b2b8a5e。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：d7b5cb6d-3193-4b9e-b42d-62e7db33db4a（Version Number 19）。
-- 当前 Deployment ID：6f0b356b-d9c6-4d8c-ae5b-2df573f91d11，流量比例 100%。19 号版本已接替旧版本成为当前生效版本。
-- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、admin/assets.mjs、ingestion/manifest.mjs、ingestion/jobs.mjs、ingestion/extract.mjs、ingestion/processor.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs。版本 19 包含资料导入 UI、任务租约与恢复、TXT/Markdown/JSON 提取、证据切分及自动入库。
+- 当前生效 Worker Version ID：5915fa51-1d84-4355-97cb-cc65f5a0798e（Version Number 20）。
+- 当前 Deployment ID：c87bbd86-3f68-4bac-8936-2bebe99a5bf8，流量比例 100%。20 号版本已接替旧版本成为当前生效版本。
+- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、admin/assets.mjs、ingestion/manifest.mjs、ingestion/jobs.mjs、ingestion/extract.mjs、ingestion/processor.mjs、ingestion/deletions.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs。版本 20 还包含原始资料逐文件删除、待清理重试、文件级追加事件和定时清理。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
-- Cron Trigger：*/5 * * * *（UTC）。scheduled() 先回收过期租约，再最多领取并处理 1 个已上传的可处理资料任务；不是独立 Cloudflare Queues 服务。实际 Cron 执行尚未通过运行日志确认。
+- Cron Trigger：*/5 * * * *（UTC）。scheduled() 依次重试待清理原始文件、回收过期导入租约，再最多领取并处理 1 个已上传的可处理资料任务；复用 D1 记录，不是独立 Cloudflare Queues 服务。实际 Cron 执行尚未通过运行日志确认。
 - workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
 
 ## Cloudflare Access 与管理员身份
@@ -93,7 +94,11 @@
 - 处理失败可按 30 秒起步的指数退避（每次翻倍，封顶 30 分钟）重新排队，达到 max_attempts 或明确不可重试则进入 failed；管理员可取消 queued/running 作业、手动重试 failed 作业（重置当前尝试周期）。取消会清除 leaseToken，使旧消费者无法继续写入。
 - 每 5 分钟的 Cron scheduled() 只回收过期租约：未达最大尝试次数则重新排队，达到上限则进入 failed；处理结果、重试、租约过期、取消均追加 ingestion_job_events 与 audit_log。
 - 任务管理 API 受 Cloudflare Access/Owner-only 和同源 Origin 保护；claim 请求亦受管理员写入限额保护。
-- 文件删除/保留管理 API 仍未实现。queued / pending_upload 不等于已处理；uploaded 也只表示原始对象已通过上传校验，不代表已生成证据。
+- 原始文件删除 API：POST /api/admin/people/:personId/imports/:fileId/delete；Owner-only、严格同源、管理员写入限额保护。删除先写 manifest tombstone 与 audit/file event，再调用 Tigris DELETE；成功后标记 deletion_status=deleted。若存储不可用或返回失败，保留 deletion_status=pending、退避重试时间与安全错误码。
+- 定时任务每 5 分钟最多回收 25 个待清理原始文件，删除成功追加完成事件/审计；删除失败按 30 秒起步的指数退避重试，封顶 30 分钟。重复 DELETE 对象存储按幂等方式处理。
+- 若某 queued 任务的所有原始文件均被删除，任务自动进入 cancelled；若任务正在 running，拒绝删除以避免与处理冲突。删除请求与正在上传的文件并发时，manifest deletion_status 会阻止上传成功入库，上传端随后清理可能残留的对象。
+- 删除只针对 Tigris 原始文件；已提取的 evidence_items、evidence_revisions 和来源摘要不随原始文件删除。需要另行实现/操作证据清除或个人资料完整擦除。
+- queued / pending_upload 不等于已处理；uploaded 也只表示原始对象已通过上传校验，不代表已生成证据。
 
 ## 文本资料提取与证据入库（阶段 2.9，已实现并部署）
 
@@ -108,6 +113,20 @@
 - 真实 D1 对新增证据、revision、任务完成、事件、审计与失败重试的 8 条 SQL 使用 EXPLAIN 检查全部成功，rows_written=0、changed_db=false。真实 D1 中 people、profiles、evidence、revisions、imports、events、storage_objects、audit_log、admin_users 仍均为 0 行。
 - Worker Version 19（ID：d7b5cb6d-3193-4b9e-b42d-62e7db33db4a）及 Deployment 6f0b356b-d9c6-4d8c-ae5b-2df573f91d11 已部署，100% 流量。D1 与 8 个 secret_text binding 名称、兼容日期、standard usage model 和 10% 日志/追踪采样保持不变；只核对绑定名称，不读取 Secret 值。
 - Cron 仍为 */5 * * * *；workers.dev 与 Preview 子域名仍关闭。尚未通过真实 Tigris 网络 GET 或受 Access 保护的浏览器入口验证上传/处理；CI 模拟对象存储测试不等于真实存储联调，尚未观察到真实 Cron 处理任务。
+
+## 原始资料删除与留存管理（阶段 2.10，已实现并部署）
+
+- 新增并应用 D1 migration 0005：ingestion_file_manifest 增加 deletion_status（active/pending/deleted）、delete_attempts、delete_available_at、delete_error_code；新增 append-only ingestion_file_events 和 pending deletion 扫描索引。migration checksum 已登记。
+- 管理 API：POST /api/admin/people/:personId/imports/:fileId/delete；要求 Cloudflare Access/Owner-only 与严格 Origin 校验，并受每管理员每小时 40 次写入限额约束。
+- 删除请求先将文件 manifest 标记为软删除（upload_status=deleted、deleted_at 与 deletion_status=pending），保留来源元数据；随后尝试 Tigris DELETE。成功后把 deletion_status 置为 deleted 并更新 storage_objects.deleted_at。
+- 对象存储删除暂时失败时，manifest 保持 pending，记录安全错误码与下一次重试时间；每 5 分钟 Cron 最多处理 25 个待清理文件，按 30 秒起步指数退避、封顶 30 分钟重试。重复删除 404 视为对象已不存在。
+- 文件级事件和 audit_log 记录 delete_requested、delete_completed、delete_retry_scheduled；两个事件表均由数据库触发器保护为 append-only。
+- 删除 queued 任务的最后一个活动文件时自动取消该任务；running 任务拒绝删除。删除请求与上传并发时，deletion_status 会阻止上传完成入库；上传端检测到状态改变后清理可能遗留的对象。
+- 采集室导入记录显示已删除/清理中的文件，并为活动文件提供逐文件删除操作。界面明确提示：只删除原始对象，不删除已提取的证据片段和历史修订。
+- CI：commit 693e92a44514199902fc7f9d62647e4d60467fdc，run 52007232327 成功；覆盖成功删除、删除失败的重试登记、跨源保护、运行任务保护及原有所有测试；独立 HTML 构建通过。
+- 真实 D1 已应用并登记 migration 0005；10 条删除/重试核心 SELECT/UPDATE/INSERT SQL 均用 EXPLAIN 验证，rows_written=0、changed_db=false。people、ingestion_jobs、ingestion_file_manifest、ingestion_job_events、ingestion_file_events、storage_objects、evidence_items、evidence_revisions、audit_log、admin_users 当前均为 0 行。
+- Worker Version 20（ID：5915fa51-1d84-4355-97cb-cc65f5a0798e）及 Deployment c87bbd86-3f68-4bac-8936-2bebe99a5bf8 已部署，流量 100%。D1 与 8 个 secret_text binding、兼容日期、standard usage model、10% 日志/追踪采样保持不变。
+- 尚未做真实 Tigris PUT/GET/DELETE 网络验收，也没有通过受 Access 保护的浏览器入口进行端到端测试；workers.dev 与 Preview 仍关闭。模拟 S3 测试不代表真实存储网络测试。
 
 ## AI 岗位调度
 
