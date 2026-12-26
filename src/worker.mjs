@@ -480,9 +480,18 @@ async function handleEvidenceRevision(request, env, admin, url, personId, eviden
     }
 
     for (const field of ["speaker", "excerpt", "contextText", "occurredAt", "verificationState"]) {
-      if (next[field] !== (field === "occurredAt" ? (row.occurredAt || null) : (field === "speaker" || field === "excerpt" || field === "contextText" ? (row[field] || "") : row[field]))) {
-        changedFields.push(field);
+      const previous = field === "occurredAt"
+        ? (row.occurredAt || null)
+        : (field === "speaker" || field === "excerpt" || field === "contextText" ? (row[field] || "") : row[field]);
+      let sameValue = next[field] === previous;
+      if (field === "occurredAt" && next[field] && previous) {
+        const nextTime = Date.parse(next[field]);
+        const previousTime = Date.parse(previous);
+        if (Number.isFinite(nextTime) && Number.isFinite(previousTime)) {
+          sameValue = nextTime === previousTime;
+        }
       }
+      if (!sameValue) changedFields.push(field);
     }
 
     if (!changedFields.length) {
