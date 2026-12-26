@@ -169,11 +169,15 @@
 
 ### 阶段 B：清理 Tigris 原始对象
 
-- 根据 `people/{personId}/` 前缀枚举该人物全部对象，并与 D1 的 `storage_objects`、`ingestion_file_manifest` 清单交叉核对。
-- 对清单对象和发现的孤立对象逐一执行删除；重复删除或对象不存在应按幂等成功处理。
+- 首先只读检查真实 Bucket 类型与设置：Regular / Snapshot、Soft Delete 是否启用及 retention window、Object Lock / Legal Hold / 默认 retention；未核实前不得假设普通 DELETE 是硬删除。
+- 通过 `ListObjectsV2` 按 `people/{personId}/` 列举 live objects，处理全部分页；再用 `ListObjectVersions` 列举相应前缀的 deleted / historical versions，处理 KeyMarker / VersionIDMarker 等分页游标。
+- 与 D1 的 `storage_objects`、`ingestion_file_manifest` 清单交叉核对；清单中有而实际存储不存在、实际存储有但 D1 无记录、同一 key 有多个版本，都要形成明确处理分支。
+- 若 Soft Delete 已启用，普通 DELETE 只表示进入可恢复删除状态。必须按版本 ID 对每个已删除版本做不可逆永久 purge，并确认 purge 结果；重复请求和 404 需区分“版本本来不存在”与“尚有其他版本”。
+- 若 Bucket 为 Snapshot 类型，在线对象删除不清除旧快照；必须枚举相关快照并清理快照持有的对象版本。若供应商无法验证快照范围或 purge 结果，不得报告永久清理完成。
+- 若 Object Lock / retention / legal hold 阻止删除，应停在等待状态，显示安全错误码与供应商限制；不得绕过法定保留，也不得先删 D1 清单。
 - 删除采用有界批次与可恢复重试；暂时失败时保留临时清理请求状态和安全错误码，不得提前报告完成。
-- 确认所有对象都已删除后才进入数据库最终清理。
-- Tigris 当前尚未完成真实 PUT / GET / DELETE 网络验收；对象列举、删除响应语义和孤立对象处理也尚未验证。实现前必须先做不含个人资料的临时测试对象验证。
+- 只有确认 live objects、所有相关 deleted versions、所有快照副本均已清理，才进入数据库最终清理。
+- Tigris 真实 PUT / GET / DELETE、列表、版本 purge 与快照清理尚未验收；实现前必须先用不含个人资料的临时对象验证全链路。
 
 ### 阶段 C：删除 D1 人物资料（单个受控事务）
 
@@ -234,13 +238,15 @@
 
 ## 6. 备份、平台日志和“彻底”的边界（尚待确认）
 
-删除活动 D1 与 Tigris 主存储，不自动证明所有备份和平台日志也立即消失。
+删除活动 D1 与 Tigris 当前对象，不自动证明所有备份和平台日志也立即消失。
 
-实施前必须分别查明并写清：
-- D1 Time Travel / 备份保留期，以及恢复旧备份时如何避免重新带回已清理资料；
-- Tigris 是否启用对象版本、备份或其他保留机制，以及删除是否覆盖这些副本；
-- Cloudflare Logs / Traces 的保存期限和实际记录内容；
-- 任何未来外部监控、分析、缓存、搜索索引或第三方处理商保存的数据。
+已查到的供应商规则（2026-12-27 核对）：
+- D1 Time Travel 对当前 `version=production` 的数据库可用；Cloudflare 官方说明 Workers Free 保留最近 7 天、Workers Paid 保留 30 天。实际账户计划尚未确认。Time Travel 恢复是破坏性操作，会原地覆盖数据库；恢复到擦除发生前的时间点可能重新带回该人物资料。
+- Tigris Soft Delete 若启用，保留期为 7–90 天（首次启用默认 7 天）；普通 DELETE 后对象仍可恢复、仍占用存储，并在保留期后异步清理。永久 purge 可按 versionId 发起，但不可撤销。
+- Tigris Snapshot Bucket 中，普通在线删除不会影响既有快照；必须单独永久移除对应的对象版本。Bucket 类型、软删除、快照和 Object Lock 当前配置均未知。
+- 当前 Cloudflare Worker 的 Workers Logs / Traces 已开启并持久化，采样率 10%，query-string redaction 已开启。Cloudflare 官方说明 Workers Logs 最长保留 7 天；Invocation Logs 包含请求 URL / path / headers（请求 body 不包含），query-string redaction 只移除 query string；部分 ID / header 通过启发式规则脱敏，不能把它视为绝对匿名化。
+- 当前 Worker 源码没有 `console.log/warn/error/info/debug` 自定义日志语句；这不关闭平台 Invocation Logs。未来错误处理不得把人物姓名、文件名、对象 key、正文或个人 ID 写入错误/日志。
+- 任何未来外部监控、分析、缓存、搜索索引或第三方处理商保存的数据仍须单独盘点。
 
 应用日志必须避免输出人物 ID、文件名、对象 key、证据文本或请求正文。供应商无法立即逐条擦除的备份，应明确标为等待供应商保留期到期；在此之前不得向用户声称所有副本已立即消失。
 
