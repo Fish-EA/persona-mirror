@@ -371,3 +371,69 @@ test("public AI, sharing, and storage APIs stay unavailable", async () => {
     assert.equal(response.status, 404);
   }
 });
+
+test("collection room and static assets require Cloudflare Access identity", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  for (const pathname of ["/admin", "/admin/app.js", "/admin/styles.css"]) {
+    const response = await worker.fetch(
+      new Request("https://dev.example.test" + pathname),
+      env,
+      {},
+    );
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).error, "cloudflare_access_required");
+  }
+});
+
+test("owner can load the collection room and its same-origin assets with a strict CSP", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+
+  let response = await worker.fetch(
+    new Request("https://dev.example.test/admin"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/html/);
+  assert.match(response.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.match(response.headers.get("content-security-policy"), /style-src 'self'/);
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
+  const html = await response.text();
+  assert.match(html, /<title>采集室/);
+  assert.match(html, /src="\/admin\/app\.js"/);
+  assert.match(html, /href="\/admin\/styles\.css"/);
+  assert.doesNotMatch(html, /https?:\/\//);
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/admin/styles.css"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/css/);
+  assert.match(await response.text(), /@media \(max-width: 640px\)/);
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/admin/app.js"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /javascript/);
+  const script = await response.text();
+  assert.match(script, /\/api\/admin\/people/);
+  assert.match(script, /textContent/);
+  assert.doesNotMatch(script, /innerHTML/);
+});
+
+test("collection room rejects unsupported methods", async () => {
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/admin", { method: "POST" }),
+    envFor(makeDb()),
+    ownerContext,
+  );
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("allow"), "GET, HEAD");
+});
