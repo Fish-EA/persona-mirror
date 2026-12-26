@@ -50,6 +50,22 @@ test("JSON chat exports preserve only explicitly supplied speaker and timestamps
   assert.equal(rows[0].provenance.lineStart, null);
 });
 
+test("keyed ChatGPT mapping exports preserve message roles and create_time", () => {
+  const text = JSON.stringify({
+    mapping: {
+      "node-1": { message: { author: { role: "user" }, content: { parts: ["我会先检查事实。"] }, create_time: 1797760800 } },
+      "node-2": { message: { author: { role: "assistant" }, content: { parts: ["再逐步作出判断。"] }, create_time: 1797760860 } },
+      "node-3": { message: null },
+    },
+  });
+  const rows = extractTextEvidence({ text, sourceKind: "chat_text", sourceFormat: "json" });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].speaker, "user");
+  assert.equal(rows[1].speaker, "assistant");
+  assert.equal(rows[0].occurredAt, new Date(1797760800 * 1000).toISOString());
+  assert.equal(rows[0].provenance.recordIndex, 0);
+});
+
 test("questionnaire JSON extracts answer fields without unrelated metadata", () => {
   const rows = extractTextEvidence({
     text: JSON.stringify({
