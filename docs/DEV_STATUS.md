@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 313d18ee815678f796f818e0ca42e75ab859d5e9，GitHub Actions run 52002982929 成功；npm test 与独立 HTML 构建均通过。
+- 最新完整 CI：commit 81f18e3f3aba9c07a79f67fec1de0885d4520dff，GitHub Actions run 52005919519 成功；全部测试与独立 HTML 构建均通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -18,12 +18,12 @@
 - 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。\n- 迁移 0003 已执行，checksum：sha256:5b538e966264db4c541bd2362d5d4a75a5b919e235407abe3c1f6eb341b67f8c。
 - 迁移 0004 已执行，checksum：sha256:42dc74751d14e29eace53207e0091865dc64942e9a713ef085b51c5f4ba3fae2。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：8b684133-6afd-4777-997d-5d34ce38d777（Version Number 17）。
-- 当前 Deployment ID：a898ca86-9004-4693-84d8-d9218ccebd87，流量比例 100%。本次部署将 17 号版本提升至 100%。
-- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs、admin/assets.mjs、ingestion/manifest.mjs、ingestion/jobs.mjs。版本 17 包含文件导入 UI、文件级 manifest 查询、任务领取/租约/重试/取消与 Cron 租约回收。
+- 当前生效 Worker Version ID：d7b5cb6d-3193-4b9e-b42d-62e7db33db4a（Version Number 19）。
+- 当前 Deployment ID：6f0b356b-d9c6-4d8c-ae5b-2df573f91d11，流量比例 100%。19 号版本已接替旧版本成为当前生效版本。
+- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、admin/assets.mjs、ingestion/manifest.mjs、ingestion/jobs.mjs、ingestion/extract.mjs、ingestion/processor.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs。版本 19 包含资料导入 UI、任务租约与恢复、TXT/Markdown/JSON 提取、证据切分及自动入库。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
-- Cron Trigger：`*/5 * * * *`（UTC），由 scheduled() 执行导入任务过期租约回收；当前不自动消费文件或解析内容。
+- Cron Trigger：*/5 * * * *（UTC）。scheduled() 先回收过期租约，再最多领取并处理 1 个已上传的可处理资料任务；不是独立 Cloudflare Queues 服务。实际 Cron 执行尚未通过运行日志确认。
 - workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
 
 ## Cloudflare Access 与管理员身份
@@ -93,7 +93,21 @@
 - 处理失败可按 30 秒起步的指数退避（每次翻倍，封顶 30 分钟）重新排队，达到 max_attempts 或明确不可重试则进入 failed；管理员可取消 queued/running 作业、手动重试 failed 作业（重置当前尝试周期）。取消会清除 leaseToken，使旧消费者无法继续写入。
 - 每 5 分钟的 Cron scheduled() 只回收过期租约：未达最大尝试次数则重新排队，达到上限则进入 failed；处理结果、重试、租约过期、取消均追加 ingestion_job_events 与 audit_log。
 - 任务管理 API 受 Cloudflare Access/Owner-only 和同源 Origin 保护；claim 请求亦受管理员写入限额保护。
-- 当前尚未实现自动消费者/实际文件解析流程；Cron 不领取新任务，不解析 TXT/JSON/Markdown，不运行 OCR。任务领取 API 可供下一阶段的解析消费者使用。文件删除/保留管理 API 也尚未实现。不能把 queued 或 pending_upload 误报为已处理。
+- 文件删除/保留管理 API 仍未实现。queued / pending_upload 不等于已处理；uploaded 也只表示原始对象已通过上传校验，不代表已生成证据。
+
+## 文本资料提取与证据入库（阶段 2.9，已实现并部署）
+
+- 后台处理器由现有 Worker 的 scheduled() 调用；每次定时执行先回收超时租约，再最多领取并处理 1 个可执行任务。使用现有 D1 任务表，不增加 Cloudflare Queues、Workflow 或其他队列服务。
+- 当前自动提取范围：聊天文本 TXT、Markdown、聊天导出 JSON，以及问卷 JSON。聊天 JSON 支持常见 messages 数组与按 ID 保存的 mapping 结构；仅在源文件明确提供时保留 speaker/role 和有效时间戳。
+- 聊天记录和问卷内容拆成不超过 4,000 字符的证据片段，附近上下文不超过 6,000 字符；保存来源文件名、fileId、SHA-256、提取器版本、记录/段落/分块序号等 provenance。TXT/Markdown 保存规范化原文的行号和字符范围；JSON 不伪造原文件偏移。
+- 取回对象后，处理器在解析前重新核对字节数、SHA-256、Content-Type，并使用严格 UTF-8 解码。对象通过现有 Tigris S3 签名 GET 读取，不将 Tigris 凭据或签名 URL 暴露给浏览器。
+- 证据写入、初始 evidence_revisions（revision 1）、任务 succeeded 状态、processing_succeeded 事件和操作审计日志在单个 D1 batch 中提交；证据与 revision ID 由文件 ID、SHA-256 和分块序号确定，重试不会重复创建同一份证据。
+- 为控制首版资源占用，当前文本处理限制为单文件 2 MiB、单任务 8 MiB、每任务最多 150 条证据。上传层仍接受单文件 50 MiB / 单任务 100 MiB，因此超出文本处理上限的文件可能上传成功但处理失败；采集室界面已明确提示这一区别。
+- 聊天截图、音频、PDF、ZIP 和其他格式尚未接入 OCR、转写或解析。此类任务会以暂不支持的错误进入 failed，原始上传对象仍留在存储中；同一任务混入暂不支持类型时，整项任务失败，不会先写入部分证据。
+- CI：commit 81f18e3f3aba9c07a79f67fec1de0885d4520dff，run 52005919519 成功；覆盖文本切分、来源位置、ChatGPT mapping JSON、问卷 JSON、无效 JSON、MIME/SHA/大小校验、稳定证据 ID、D1 batch 持久化和指数退避；独立 HTML 构建通过。
+- 真实 D1 对新增证据、revision、任务完成、事件、审计与失败重试的 8 条 SQL 使用 EXPLAIN 检查全部成功，rows_written=0、changed_db=false。真实 D1 中 people、profiles、evidence、revisions、imports、events、storage_objects、audit_log、admin_users 仍均为 0 行。
+- Worker Version 19（ID：d7b5cb6d-3193-4b9e-b42d-62e7db33db4a）及 Deployment 6f0b356b-d9c6-4d8c-ae5b-2df573f91d11 已部署，100% 流量。D1 与 8 个 secret_text binding 名称、兼容日期、standard usage model 和 10% 日志/追踪采样保持不变；只核对绑定名称，不读取 Secret 值。
+- Cron 仍为 */5 * * * *；workers.dev 与 Preview 子域名仍关闭。尚未通过真实 Tigris 网络 GET 或受 Access 保护的浏览器入口验证上传/处理；CI 模拟对象存储测试不等于真实存储联调，尚未观察到真实 Cron 处理任务。
 
 ## AI 岗位调度
 
