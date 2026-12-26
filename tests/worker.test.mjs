@@ -339,7 +339,8 @@ test("archive hides a person without deleting it and restore makes it visible ag
     env,
     ownerContext,
   );
-  assert.equal(response.status, 200);
+  const restoredBody = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(restoredBody));
   assert.equal(DB.state.people[0].archived_at, null);
   assert.equal(DB.state.audits.at(-1).action, "person.restore");
 });
