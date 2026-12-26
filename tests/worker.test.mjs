@@ -51,7 +51,7 @@ function makeDb() {
               maxRevisionNumber: revisions.length ? Math.max(...revisions.map((revision) => revision.revision_number)) : null,
             };
           }
-          if (sql.includes("FROM evidence_items e WHERE e.person_id = ? AND e.id = ?")) {
+          if (sql.includes("FROM evidence_items e") && sql.includes("e.person_id = ? AND e.id = ?")) {
             const row = state.evidence.find((item) =>
               item.person_id === params[0] && item.id === params[1] && !item.deleted_at
             );
