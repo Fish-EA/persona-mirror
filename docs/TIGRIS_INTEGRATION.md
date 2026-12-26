@@ -9,7 +9,7 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 - 出网不收费
 - 无需信用卡即可开始使用
 
-官方 S3 endpoint：`https://t3.storage.dev`；Tigris 的区域值使用 `auto`。
+官方 S3 endpoint：https://t3.storage.dev；Tigris 的区域值使用 auto。
 
 参考：
 - https://www.tigrisdata.com/pricing/
@@ -24,26 +24,29 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 - 默认上传有效期建议 5 分钟；下载链接建议 5 分钟。
 - Bucket 保持私有；不启用公共访问，不在前端放 S3 凭据。
 - 对象键使用服务端生成的 UUID 路径，不直接使用用户提供的原始文件名。
-- 上传后由 Worker 校验对象大小、MIME、哈希及用户权限，再更新 D1 元数据；这部分业务 API 只有完成管理员/分享链接鉴权后才能启用。
+- 上传后由 Worker 校验对象大小、MIME、哈希及用户权限，再更新 D1 元数据。
 - 原始聊天资料、截图和音频视为敏感数据；不写入应用日志、不进入 Git、CI 工件或公开 URL。
 - 上传链接泄露的影响范围由过期时间、单对象路径和方法限定；不能把预签名 URL 当长期分享链接。
 
-## 代码实现状态
+## 当前实际状态
 
-- `src/storage/provider.mjs`：验证 S3-compatible / Tigris 环境配置。
-- `src/storage/s3-presign.mjs`：使用 Worker Web Crypto 实现 AWS SigV4 预签名 GET/PUT。
-- `tests/storage-provider.test.mjs`：配置校验、签名 URL、有效期、路径与密钥泄漏测试。
-- Worker 当前未开放预签名 URL API。只有完成管理员登录、分享链接授权、配额/大小限制、内容校验后才会增加签发接口。
-- 没有 Tigris Access Key、Bucket 或真实数据；不会在本次代码改动中假装其已建立。
+- 用户已确认 Tigris 账户、私有 Bucket 和访问凭据准备完成。
+- Cloudflare Worker Secret 列表已确认存在：STORAGE_PROVIDER、STORAGE_BUCKET、STORAGE_ENDPOINT、STORAGE_REGION、STORAGE_ACCESS_KEY_ID、STORAGE_SECRET_ACCESS_KEY。
+- Secret 值不可读取；没有将任何凭据写入 Git、D1 或对话。
+- 目前只完成配置存在性检查；尚未执行真实 Tigris API 请求、测试对象上传或下载。不能据此宣称存储已端到端可用。
+- src/storage/provider.mjs：验证 S3-compatible / Tigris 环境配置。
+- src/storage/s3-presign.mjs：使用 Worker Web Crypto 实现 AWS SigV4 预签名 GET/PUT。
+- tests/storage-provider.test.mjs：配置校验、签名 URL、有效期、路径与密钥泄漏测试。
+- Worker 尚未开放预签名 URL API。管理员登录、分享链接授权、配额/大小限制、内容校验完成前不得增加面向用户的签发接口。
 
-## 首次开通步骤
+## 后续接入步骤
 
-1. 管理员使用 GitHub 或 Google 登录 Tigris 控制台并创建个人账户。
-2. 建立私有 Bucket。开发阶段 Bucket 建议命名为 `persona-mirror-dev`。
-3. 创建仅限该 Bucket 的读写 Access Key；不要使用账户级全权限 Key。
-4. 将 Key 作为 Cloudflare Worker Secrets 添加：`STORAGE_PROVIDER`、`STORAGE_BUCKET`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`。如果不是默认端点，再添加 `STORAGE_ENDPOINT`；Tigris Region 默认 `auto`。
-5. 通过受控 health/status 检查密钥已配置（不回显密钥），再做一个无个人数据的测试对象上传和下载。
-6. 测试通过前，不接收朋友的真实素材。
+1. 先完成 Cloudflare Access 策略和管理员邮箱白名单。
+2. 部署受保护的管理员 API，并确认非管理员请求无法访问。
+3. 在管理员 API 内增加无个人数据的对象存储连通性检测。
+4. 再测试一个随机命名、无个人信息的临时对象上传/下载，并验证删除。
+5. 测试通过前，不接收朋友的真实素材。
+6. 不启用按量超额自动购买或付费升级。
 
 ## 不做的事
 
