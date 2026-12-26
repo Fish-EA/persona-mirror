@@ -126,6 +126,17 @@
 - 真实 D1 上 8 条新增 SQL EXPLAIN 成功，均 rows_written=0 / changed_db=false；所有业务表仍 0 行。真实 Tigris GET 和真实 Cron 处理尚未验收。
 - Worker Version 19：ID d7b5cb6d-3193-4b9e-b42d-62e7db33db4a；Deployment ID 6f0b356b-d9c6-4d8c-ae5b-2df573f91d11，100% 流量。D1/8 个 Secret binding、observability、兼容日期、usage model 保持；workers.dev/Preview 仍关闭。
 
+### 阶段 2.10：原始资料删除与留存管理（已实现并部署）
+
+- 新增 D1 migration 0005，追踪删除状态、尝试次数、下次清理时间和安全错误码；新增 append-only ingestion_file_events 记录文件删除生命周期。
+- Owner-only API 对单个文件登记删除请求，严格同源与写入限额保护；软删除 manifest 后清理 Tigris 原始对象，成功后 tombstone 状态改为 deleted。
+- 删除失败会进入 pending，由每 5 分钟 scheduled() 最多回收 25 个待清理文件，指数退避从 30 秒起步、封顶 30 分钟。404 作为对象已不存在处理。
+- queued 任务最后一个活动文件被删除后自动取消；running 任务拒绝删除。删除并发上传时，上传完成 SQL 也会检查 deletion_status，避免对象被删除后重新写成 uploaded。
+- UI 为每个活动文件增加删除操作，显示清理待完成状态和已删除历史。此操作仅清理原始文件对象，不删除已形成的证据内容或 revision 历史。
+- CI：commit 693e92a44514199902fc7f9d62647e4d60467fdc，run 52007232327 成功；全部测试与独立 HTML build 通过。
+- 真实 D1 migration 0005 已应用并记录 checksum；10 条新增 SQL EXPLAIN 全部 rows_written=0。真实 Tigris DELETE 与浏览器 Access E2E 尚未执行。
+- Worker Version 20：ID 5915fa51-1d84-4355-97cb-cc65f5a0798e；Deployment ID c87bbd86-3f68-4bac-8936-2bebe99a5bf8，100% 流量。原 D1、8 个 Secret binding、Cron、Access 与关闭中的 workers.dev/Preview 设置保持不变。
+
 ## AI 岗位调度
 
 初始岗位：
