@@ -17,8 +17,8 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：33c63e56-4199-4275-99b0-4d27238d7ace。
-- 当前 Deployment ID：bc54447a-a6a0-44c0-b77e-6d962fc35ddb，流量比例 100%。
+- 当前生效 Worker Version ID：a32950d6-ea07-4631-888c-1a05b60e5537。
+- 当前 Deployment ID：85df02ba-4894-4286-aac3-ff7e066c1874，流量比例 100%。
 - 当前模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
@@ -33,7 +33,7 @@
 - 首个 Owner 仅在首次通过 Access 的管理员请求时 bootstrap；真实 D1 当前 admin_users 记录数为 0，尚未发生浏览器端登录，因此 bootstrap 尚未触发。
 - 当前方案依赖 Cloudflare Access + 应用层邮箱白名单；独立应用密码或应用层 MFA 尚未实现，正式公开入口前仍需完成安全验收。
 - 所有管理写操作要求 Origin 与请求 URL 的 origin 完全一致；缺失或不匹配的 Origin 会被拒绝。若 Sec-Fetch-Site 存在，也必须为 same-origin。
-- JSON 请求体限制为 8 KB；每个管理员每小时最多 40 次写操作；档案更新、归档、恢复均写入 append-only audit_log。
+- JSON 请求体限制为 8 KB；每个管理员每小时最多 40 次写操作；档案、证据更新和核验操作写入 append-only audit_log。
 
 ## 「采集室」管理界面与 API
 
@@ -42,24 +42,32 @@
 - 页面和 CSS/JS 静态资源请求均再次执行应用层管理员身份校验；使用严格同源 CSP、no-store、noindex，不加载第三方脚本。
 - 人物工作台支持移动端列表、搜索、新建、详情、编辑名称/备注、软归档与恢复。
 - 人物详情显示关联人格档案、证据条目数与待核验数。
-- 证据列表为只读，支持关键词与核验状态筛选、游标分页；每条展示来源类型、发言人、片段预览、发生时间、核验状态与修订次数。
+- 证据列表支持关键词与核验状态筛选、游标分页；每条展示来源类型、发言人、片段预览、发生时间、核验状态与修订次数。
 - 证据列表每页默认 50 条，最大 100 条；查询排除已删除项目，搜索范围为发言人、证据片段和上下文；列表 API 只返回截断后的 excerpt 预览，不返回完整 context_text 或 provenance_json。
 - 证据详情 API：GET /api/admin/people/:personId/evidence/:evidenceId；返回限定于该人物的未删除证据、完整片段/上下文、来源信息以及最多 50 条历史修订快照，按 revision_number 降序。
 - 证据详情对人物 ID 与证据 ID 双重限定，不能跨人物读取；已删除证据返回 404。
-- 证据面板目前只读，不提供覆盖原始内容或修订快照的编辑操作；未来人工校正必须以新增 evidence_revision 实现。
+- 证据详情的“校正 / 核验”表单支持修改 speaker、excerpt、contextText、occurredAt 和 verificationState；source_type 与 provenance 不可修改。
+- 每次操作必须填写 2–500 字符理由；JSON 请求仍受 8 KB 上限，文本字段各有长度上限。
+- 修改内容或发生时间时，核验状态必须为 corrected；单独改变核验状态也会新增 revision。
+- 状态流转：unreviewed → verified/corrected/rejected；verified → corrected/rejected/unreviewed；corrected → verified/rejected/unreviewed；rejected → unreviewed/corrected。
+- 如果旧证据没有历史修订，首次修改会先补录原始 revision 1，再生成修改后的 revision 2；若 revision 记录不连续或与 current_revision_number 不一致，则拒绝修改。
+- 证据当前字段更新、新 revision 与 audit_log 在单个 D1 batch 中处理，并通过 current_revision_number 乐观并发控制避免覆盖并发修改。
+- evidence_revisions 与 audit_log 均由数据库 append-only 触发器保护；审计记录记录操作、revision、字段名、状态变更，不复制证据正文。
+- UI 保存后刷新人物列表、待核验计数、证据列表和详情；同一时刻的不同 ISO 时间写法不会生成虚假 revision。
 - UI 通过 DOM textContent 写入数据，不使用档案/证据数据构造 innerHTML；快速连续搜索的旧请求不会覆盖新结果。
-- 证据搜索框的 Enter 不会触发人物编辑表单提交；详情窗口、修订信息与原始数据使用只读展示。
-- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId。
+- 证据搜索框的 Enter 不会触发人物编辑表单提交。
+- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId；POST /api/admin/people/:personId/evidence/:evidenceId/revisions。
 - 档案归档为软归档，不删除关联证据或人格历史；档案编辑只允许修改名称和备注。
-- 最新 CI 为 53 项测试全部通过；覆盖管理员鉴权、页面/资源认证、CSP、档案管理、CSRF Origin 校验、证据筛选/分页/修订计数、详情与历史 revision 读取、人物隔离及独立 HTML 构建。
+- 最新 CI 为 57 项测试全部通过；覆盖管理员鉴权、页面/资源认证、CSP、档案管理、CSRF Origin 校验、证据筛选/分页/详情、追加式校正、状态流转、理由必填、原始快照补录、审计、历史一致性与独立 HTML 构建。
 
 ## 真实 D1 验证边界
 
 - 已用 Cloudflare D1 API 只读核对两条 migration ledger 记录、核心表结构，以及人物/人格/证据 API 涉及的 SQL 查询。
 - 档案列表、人格档案列表、证据核验汇总、证据列表/筛选/分页、证据详情和修订快照查询均在真实 D1 上成功执行；探测使用不存在的临时 ID，未读取个人资料。
 - 证据详情和修订快照的只读查询均为 0 行写入，changed_db=false。
-- 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、audit_log=0、admin_users=0。
-- 本轮没有新增/修改 D1 migration，也没有写入、创建或删除任何真实人物、证据、管理员或审计记录。
+- 校正事务的 UPDATE evidence_items、baseline revision INSERT、新 revision INSERT、audit_log INSERT 四类 SQL 已在真实 D1 上使用 EXPLAIN 成功解析；每次均 changed_db=false、rows_written=0。未对真实 D1 执行写入事务。
+- 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、evidence_revisions=0、audit_log=0、admin_users=0。
+- 本轮没有新增/修改 D1 migration，也没有写入、创建或删除任何真实人物、证据、revision、管理员或审计记录。
 - 真实 D1 CRUD/审计端到端、浏览器 UI 交互和 Access 登录流程尚未完成，因为 workers.dev、Preview、Routes、Custom Domain 与 DNS 仍关闭，没有可访问的浏览器入口。
 - 不为测试擅自开启 workers.dev、Preview 或 DNS；后续如需浏览器联调，应先取得明确授权并保持 Access Owner-only 保护。
 
