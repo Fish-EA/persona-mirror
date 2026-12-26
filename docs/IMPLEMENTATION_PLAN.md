@@ -43,8 +43,8 @@
 - 证据 UI 当前只读，不允许直接覆盖原始证据或历史快照。
 - 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果；证据搜索框 Enter 不会触发人物资料表单提交。
 - 管理 API 支持档案 CRUD（软归档/恢复）、按人物读取证据列表与证据详情/修订历史、登记导入清单和查询导入任务；档案/证据/导入登记写入 append-only audit_log。
-- 最新 CI：commit 44c7adec4be36be3884fc69b446905e6f63a693e，66 项测试全部通过，失败 0，独立 HTML 构建通过。
-- 当前 Cloudflare 生效 Worker Version ID：b8e4dc5a-a12f-433d-80ce-404e6bcef3a1；Deployment ID：48efc58d-a5c4-41bc-a809-08cbc3911690，流量比例 100%。
+- 最新 CI：commit dd338f435bb32259cc54765c2119c72cab2ef62e，72 项测试全部通过，失败 0，独立 HTML 构建通过。
+- 当前 Cloudflare 生效 Worker Version ID：cb349883-dacc-4446-afef-8a17e6ba3b3e；Deployment ID：caa872fc-f37f-4850-8b4c-ab54ac3b2565，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
 
@@ -59,9 +59,9 @@
 - 操作理由必填；source_type 和 provenance 不可修改。首次校正会在缺少旧历史时补录原始 revision 1，再创建新 revision。
 - 更新、revision 追加与审计记录在一个 D1 batch 中执行，并以 current_revision_number 做乐观并发控制；旧 revision 与审计记录受 append-only 触发器保护。
 - 真实 D1 EXPLAIN 已验证四类校正事务 SQL 可解析，但尚未对真实 D1 执行写入。真实业务表当前仍为空。
-- 导入清单与任务登记 API 已实现并部署；D1 migration 0003 已应用，CI 66/66 通过。下一步先做受保护的 Tigris 上传握手与上传后完整性确认，再实现后台任务消费、租约与重试，随后接纯文本解析、证据拆分和 OCR/发言人映射。
+- 导入清单与任务登记 API 已实现并部署；D1 migration 0003 已应用。Tigris 上传代理与 SHA-256 校验接口也已实现并部署，CI 72/72 通过。下一步实现可恢复的后台任务消费（领取、租约、重试/退避、失败终态、取消），再做 TXT/JSON/Markdown 解析与证据拆分，之后接 OCR 和发言人映射。
 
-### 阶段 2.5：导入清单登记（已实现并部署，真实文件传输待完成）
+### 阶段 2.5：导入清单登记（已实现并部署）
 
 - 新增 D1 migration 0003（已在 persona-mirror-dev 执行并登记 checksum），包括导入任务幂等指纹、重试/租约字段、文件 manifest、append-only job events。
 - 新增 POST/GET /api/admin/people/:personId/imports；要求 Cloudflare Access/Owner-only，写请求严格 Origin。
@@ -72,6 +72,19 @@
 - 下一步上传阶段：实现短时签名上传授权（仅精确 object key / 方法 / MIME / 短时有效）、上传完成回调；由 Worker 对存储对象实际 HEAD/GET 验证字节数、Content-Type 与 SHA-256，验证成功后才转为 uploaded；失败对象要有清理策略。
 - 上传完成后建立 job lease/claim、心跳/租约超时、尝试次数上限、退避重试、失败终态和取消；再做 TXT/JSON/Markdown 提取与证据切分，不立即混入 OCR。
 - 任何真实 Tigris PUT/GET/DELETE 测试仅使用临时虚拟文件并立即清理，不上传真实人物素材。
+
+### 阶段 2.6：流式上传与对象完整性校验（代码已部署，真实网络验收待做）
+
+- 新增 POST /api/admin/people/:personId/imports/:fileId/upload，仅接受同源 POST，要求准确 Content-Length、MIME 与预登记清单一致。
+- Worker 不向浏览器暴露预签名 URL；以请求流将文件转发到 Tigris，避免浏览器跨域配置与直接接触存储凭据。
+- Tigris SigV4 使用虚拟主机式地址 bucket.t3.storage.dev；PUT 将 Content-Type、x-amz-checksum-sha256 与 x-amz-meta-sha256 纳入签名，Tigris 校验实际字节 SHA-256。
+- 上传后执行短时签名 HEAD，核验对象字节数、Content-Type、SHA-256 元数据；若返回对象 checksum header，也必须匹配。
+- 验证通过后通过 D1 batch 更新文件状态、创建 storage_objects 记录、追加 upload_completed 事件及 audit_log；失败会标记 failed 并追加失败事件，可重试。
+- 并发上传完成时重新读取 manifest 状态，避免晚到的重试删除先到请求已经确认的对象。
+- 模拟 S3 测试覆盖签名、流式 PUT/HEAD、checksum 拒绝与清理；Worker 测试覆盖上传成功、重复请求、跨源/大小/MIME/缺少 Content-Length 拒绝。
+- CI：commit dd338f435bb32259cc54765c2119c72cab2ef62e，72/72 通过，独立 HTML build 通过。
+- 真实 D1 上 11 条新增上传流程 SQL EXPLAIN 成功，全部 changed_db=false / rows_written=0。业务数据仍为空。
+- 尚未执行真实 Tigris PUT/HEAD/DELETE 请求；不开放 workers.dev、Preview 或公网 Route，直到获得单独授权并完成登录联调。
 
 ## AI 岗位调度
 
