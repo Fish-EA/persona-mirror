@@ -64,6 +64,12 @@ async function readVerifiedObject({ env, file, fetchImpl = fetch, now = new Date
   if (contentLength !== null && Number(contentLength) !== sizeBytes) {
     throw new ImportProcessingError("storage_object_size_mismatch");
   }
+  const storedContentType = response.headers.get("content-type");
+  if (storedContentType &&
+      storedContentType.toLowerCase().split(";")[0].trim() !==
+        String(file.contentType || "").toLowerCase().split(";")[0].trim()) {
+    throw new ImportProcessingError("storage_object_content_type_mismatch");
+  }
   if (!response.body) throw new ImportProcessingError("storage_object_body_missing", { retryable: true });
 
   const reader = response.body.getReader();
