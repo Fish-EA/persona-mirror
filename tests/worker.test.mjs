@@ -91,6 +91,10 @@ function makeDb() {
               objectKey: row.object_key, uploadStatus: row.upload_status,
             } : null;
           }
+          if (sql.includes("SELECT id FROM people WHERE id = ? LIMIT 1")) {
+            const row = state.people.find((item) => item.id === params[0]);
+            return row ? { id: row.id } : null;
+          }
           if (sql.includes("SELECT id FROM people WHERE id = ? AND archived_at IS NULL")) {
             const row = state.people.find((item) => item.id === params[0] && !item.archived_at);
             return row ? { id: row.id } : null;
