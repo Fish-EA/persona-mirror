@@ -49,7 +49,7 @@ function makeDb() {
           }
           if (sql.includes("FROM people p WHERE p.id = ?")) {
             const row = state.people.find((item) => item.id === params[0]);
-            if (!row || (sql.includes("p.archived_at IS NULL") && row.archived_at)) return null;
+            if (!row || (sql.includes("WHERE p.archived_at IS NULL") && row.archived_at)) return null;
             return asPerson(row);
           }
           return null;
