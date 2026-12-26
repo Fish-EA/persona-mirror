@@ -23,8 +23,6 @@ export function getAdminEmailConfiguration(env = {}) {
       .map(normalizeAdminEmail)
       .filter((email) => EMAIL_RE.test(email)),
   );
-  if (EMAIL_RE.test(ownerEmail)) allowlist.add(ownerEmail);
-
   return {
     configured: EMAIL_RE.test(ownerEmail) && allowlist.has(ownerEmail),
     ownerEmail,
