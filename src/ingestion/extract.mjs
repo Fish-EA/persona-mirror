@@ -171,7 +171,9 @@ function jsonRecords(value, sourceKind) {
     })).filter((item) => item.text.trim());
     if (rows.length) return rows;
   }
-  return flattenJson(value).map((item, index) => ({ ...item, recordIndex: index }));
+  // Do not convert arbitrary metadata keys into purported chat evidence.
+  const rootText = firstText(value);
+  return rootText ? [{ text: rootText, speaker: speakerOf(value), occurredAt: timestampOf(value), recordIndex: 0 }] : [];
 }
 
 function splitText(block, startOffset, maxChars) {
