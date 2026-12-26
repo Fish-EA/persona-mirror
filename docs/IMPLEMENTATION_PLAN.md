@@ -87,7 +87,7 @@
 - 尚未执行真实 Tigris PUT/HEAD/DELETE 请求；不开放 workers.dev、Preview 或公网 Route，直到获得单独授权并完成登录联调。
 - 导入 UI 与文件级状态恢复已在阶段 2.7 实现；部署及 Access 浏览器端到端验证需单独记录，不把 CI 模拟测试当作真实上传验证。
 
-### 阶段 2.7：采集室文件导入界面与断点恢复（代码已实现，部署 / 浏览器验收待完成）
+### 阶段 2.7：采集室文件导入界面与断点恢复（已部署到开发 Worker，浏览器验收待完成）
 
 - 人物详情增加资料导入区，支持聊天文本、聊天图片、音频、问卷 JSON 与其他文件分类。
 - 前端执行文件类型和大小检查：每任务 1–10 个文件、单文件 1–50 MiB、合计不超过 100 MiB；MIME 不明确时按允许的文件扩展名推断，不符合白名单则拒绝。
@@ -95,9 +95,9 @@
 - 导入记录同时显示任务摘要与文件级 manifest。刷新后重新选择相同文件，按 SHA-256 匹配既有 fileId：uploaded 自动跳过，pending_upload / failed 复用旧记录重试，不重复创建任务。
 - 文件名、错误信息和其他数据均通过 DOM textContent 写入，不使用 innerHTML；界面包含移动端布局。
 - CI：commit f51df474ae977ae40cf6c411ed1994d2b5d7b901，run 52001394730 成功；npm test 与独立 HTML build 均成功。
-- 当前分支代码已实现；Worker 部署仍需在本文件记录部署结果。workers.dev、Preview、Route、Custom Domain 与 DNS 均保持关闭。
-- 尚未通过 Access 受保护的浏览器入口做 UI E2E；尤其需验证浏览器 XHR 是否自动提供后端强制要求的 Content-Length，并验证文件上传进度/失败恢复体验。
-- 尚未连接真实 Tigris 执行 PUT/HEAD/DELETE；不上传个人聊天或人物素材进行测试。
+- 已部署到 persona-mirror-dev-api：Version Number 16，Version ID 816c403c-2498-4947-bb5b-5c6fd8da07c7，Deployment ID 8f6b92c1-4944-4270-a2c8-7316b899d44c，100% 流量。新版本保留原 D1 与 8 个 Secret binding 名称，observability/logging 与 compatibility date/usage model 未变；没有读取 Secret 值。workers.dev、Preview、Route、Custom Domain 与 DNS 均保持关闭。
+- 尚未通过 Access 受保护的浏览器入口做 UI E2E；尤其需验证浏览器 XHR 是否自动提供后端强制要求的 Content-Length，并验证文件上传进度/失败恢复体验。部署并不等于实际文件上传验收。
+- CI：commit 48ff71b8a6fd17805cd6d8407dfe1930ea1e28ea，run 52001653873 成功；npm test 与独立 HTML build 均通过。\n- 尚未连接真实 Tigris 执行 PUT/HEAD/DELETE；不上传个人聊天或人物素材进行测试。
 
 ## AI 岗位调度
 
