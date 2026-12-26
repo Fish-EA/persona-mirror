@@ -33,24 +33,29 @@
 - 管理页面由当前 Worker 提供：/admin、/admin/styles.css、/admin/app.js；未修改原有 public/index.html。
 - 页面及每个静态资源请求都执行 Cloudflare Access 与应用层 Owner 白名单校验。
 - 页面使用严格同源 CSP、no-store、noindex，不加载第三方脚本，不使用档案数据拼接 innerHTML。
-- 手机端支持人物档案列表、关键词搜索、新建、查看详情、编辑名称/备注、软归档和恢复。
-- 列表显示人格档案和证据数量、待核验条目；归档不会删除历史证据。
-- 搜索请求带递增 request ID，旧的迟到响应不会覆盖新的结果。
-- 管理 API 支持档案列表、搜索、创建、详情、编辑、软归档及恢复；编辑/归档/恢复写入 append-only audit_log。
-- 档案归档为软归档；未开放物理删除，也未开放对证据和人格历史版本的编辑。
-- CI：最新 commit 1101be222332a8b3281bd90cbf611a722ac30a0b，50 项测试全部通过，独立 HTML 构建通过。
-- 当前 Cloudflare 生效 Worker Version ID：579e47f1-95da-4fe1-a6e7-b4cb4c172bbc；Deployment ID：ca4c31fd-0bae-4e65-b7d3-e88dd305235d，流量比例 100%。
+- 手机端支持人物档案列表、搜索、新建、查看详情、编辑名称/备注、软归档和恢复。
+- 人物详情展示关联人格档案、证据数与待核验数。
+- 证据只读面板支持来源类型、发言人、片段预览、发生时间、核验状态和修订次数；支持关键词、核验状态筛选和游标分页。
+- 证据列表每页默认 50 条，最大 100 条；只返回截断后的 excerpt 预览，不返回完整上下文或 provenance JSON。
+- 查询排除已删除证据；分页使用 created_at + id 作为稳定的降序游标。
+- 证据 UI 当前只读，不允许直接覆盖原始证据或修订快照。
+- 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果。
+- 管理 API 支持档案 CRUD（软归档/恢复）及按人物读取证据列表；编辑/归档/恢复写入 append-only audit_log。
+- 档案编辑只允许修改显示名称与备注；证据原始内容与历史 revision 不可变。
+- 最新 CI：commit 15ccead167195bb5b0a6c21719664add53870cdc，52 项测试全部通过，独立 HTML 构建通过。
+- 当前 Cloudflare 生效 Worker Version ID：a33e835d-86b8-480b-b716-1c9976986c2e；Deployment ID：6e06eaee-83b6-40a6-9eca-92dc29ac68f8，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
 
 ### 真实验收边界与下一步
 
-- 已在真实 D1 上只读验证迁移记录、核心表结构及档案列表/人格档案/证据汇总查询；当前 people、profiles、evidence、audit_log、admin_users 计数均为 0。
-- 没有在真实 D1 上创建或修改任何人物、档案、证据、管理员或审计数据。
-- 真实 D1 CRUD/审计端到端、浏览器端 UI 和 Access 登录流程尚未完成；没有公开入口是因为 workers.dev、Preview、Routes、Custom Domain 和 DNS 均保持关闭。
+- 已在真实 D1 上只读验证迁移记录、核心表结构，以及人物/人格/证据查询，包括证据状态筛选和游标分页 SQL。
+- 当前真实 D1 中 people、profiles、evidence、audit_log、admin_users 计数均为 0；本轮没有写入或修改真实数据。
+- 真实 D1 CRUD/审计端到端、浏览器 UI 和 Access 登录流程尚未完成；没有公开入口是因为 workers.dev、Preview、Routes、Custom Domain 和 DNS 均保持关闭。
 - 如需浏览器联调，先获得明确授权，再使用受 Access Owner-only 策略保护的入口；不为测试擅自开启 workers.dev、Preview 或 DNS。
-- 下一阶段先扩展证据列表与证据详情的只读 API/界面，展示来源、发言人、时间、核验状态与历史 revision 数量；随后再实现追加式人工校正，避免直接覆盖旧证据。
-- 之后扩展文件导入/OCR、证据核验、语言指纹、人格版本比较与发布功能。
+- 下一步：为证据增加只读详情和历史 revision 查看，明确区分原始片段、上下文、来源证明与人工校正快照。
+- 再后续实现追加式人工校正：每次修改必须创建新的 evidence_revision、更新 current_revision_number 和核验状态，并写入审计日志；禁止原地覆盖历史快照。
+- 之后扩展文件导入/OCR、去重、发言人映射、语言指纹、人格版本比较与发布功能。
 
 ## AI 岗位调度
 
