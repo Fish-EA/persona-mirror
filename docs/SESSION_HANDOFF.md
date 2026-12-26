@@ -138,9 +138,14 @@ Cloudflare 账户名称：`Fish`
 
 完整设计见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。该文件是政策与设计草案，不代表已经实现。
 
+**管理后台真实权限范围补充：**
+- 当前 Worker / Access 为 Owner-only，网站按单人运营；目前不存在第二个管理员或分享者运营角色。
+- 当前 Admin UI 已有的人物档案、导入/原始文件管理、证据查看/校正等功能，与当前 API 实际范围相符。
+- 左侧「证据整理」「模型岗位」仍显示“后续开放”；没有服务商/模型设置 UI，也没有分享链接创建/撤销、公开问卷提交、结果访问路由。
+- `model_catalog`、`ai_role_assignments`、`share_links`、`survey_submissions` 已有 schema 表，但未接成完整管理功能。
 **AI 服务商目标架构补充：**
 - 分享链接答题者只填写问卷，不配置或选择 AI 服务商和密钥。
-- 管理员在后台管理服务商凭据、模型目录、预算和默认策略；分享者可在管理员批准范围内为人物/分享任务选择策略或模型覆盖；未选时继承项目默认值。
+- 网站由唯一 Owner（用户本人）运营；Owner 在同一管理后台管理服务商凭据、模型目录、预算和默认策略，并在创建分享链接时选择项目默认策略或单链接覆盖；朋友仅为答题者。没有独立分享者角色、管理员申请或第二层审批。
 - 后台 role-router 按岗位的能力门槛、上下文、基准和成本挑选模型；无合格模型时停止，不静默降级。Key 只存服务端。
 - 当前 `src/ai/role-router.mjs` 只是独立模块，未接入真实生成流水线、服务商目录或密钥管理。
 - 详见 `docs/AI_PROVIDER_AND_ROLE_ROUTING.md`。独立 SOULPRINT 的用户自配模型模式不是未来分享链接的数据流。
@@ -150,7 +155,7 @@ Cloudflare 账户名称：`Fish`
 - 当前 Worker 没有 public share / survey submit 路由；`share_links` 与 `survey_submissions` 仅为预建表。
 - Tigris key 使用 `people/{personId}/imports/{fileId}/{sha256}`；现有对象操作只支持单 key，尚无按人物前缀列举对象能力。
 - 参与者本地浏览器还会保存问卷、最近生成结果和 IndexedDB 声音样本；下载 ZIP 及 ATiLink `state/voice_packs` 是设备本地副本。
-- 未来分享链接流程：答题者只填写问卷；管理员配置服务商凭据/模型目录/默认策略；分享者只可选择管理员批准的策略/覆盖；后台 role-router 按岗位选择模型。答卷会发送到项目后台选定的 AI 服务商，而不是答题者个人选择的服务商。独立 SOULPRINT 本地模式仍保留使用者自配服务商的旧路径。供应商留存不由本 Worker 控制。
+- 未来分享链接流程：答题者只填写问卷；管理员配置服务商凭据/模型目录/默认策略；Owner 在创建分享链接时决定策略/覆盖；后台 role-router 按岗位选择模型。答卷会发送到项目后台选定的 AI 服务商，而不是答题者个人选择的服务商。独立 SOULPRINT 本地模式仍保留使用者自配服务商的旧路径。供应商留存不由本 Worker 控制。
 - 以上边界已详细写入 `docs/PERSON_DATA_ERASURE.md`。项目云端清理不能被夸大为自动删除所有设备和第三方副本。
 - 当前只读；没有 migration 0006，没有数据库写入、Tigris 网络操作或 Worker 部署。
 - 供应商补充核实：Tigris 官方支持 ListObjectsV2（前缀/分页）和 ListObjectVersions；当前项目源码尚未接入这些接口。
