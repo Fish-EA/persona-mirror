@@ -76,3 +76,12 @@ test("unsupported sources and invalid chunk settings are rejected", () => {
   assert.throws(() => extractTextEvidence({ text: "x", sourceKind: "audio" }), TypeError);
   assert.throws(() => extractTextEvidence({ text: "x", maxChars: 5000 }), RangeError);
 });
+
+test("JSON metadata without a recognized message field is not converted into evidence", () => {
+  const rows = extractTextEvidence({
+    text: JSON.stringify({ metadata: { title: "导出标题", account: "example" }, exportedAt: "2026-12-27T00:00:00Z" }),
+    sourceKind: "chat_text",
+    sourceFormat: "json",
+  });
+  assert.deepEqual(rows, []);
+});
