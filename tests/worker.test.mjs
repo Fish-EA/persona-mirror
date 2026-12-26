@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Script } from "node:vm";
+import { createHash } from "node:crypto";
 import worker from "../src/worker.mjs";
 import { ADMIN_JS } from "../src/admin/assets.mjs";
 
@@ -15,6 +16,7 @@ function makeDb() {
     importJobs: [],
     importFiles: [],
     importEvents: [],
+    storageObjects: [],
     writes: 0,
     rateCount: 0,
   };
@@ -43,6 +45,19 @@ function makeDb() {
         bind(...values) { params = values; return this; },
         async first() {
           if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
+          if (sql.includes("FROM ingestion_file_manifest f") && sql.includes("JOIN people p")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[0] && item.person_id === params[1] && !item.deleted_at
+            );
+            const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
+            const job = row && state.importJobs.find((item) => item.id === row.job_id && item.status !== "cancelled");
+            return row && person && job ? {
+              id: row.id, personId: row.person_id, jobId: row.job_id,
+              originalFilename: row.original_filename, contentType: row.content_type,
+              sizeBytes: Number(row.size_bytes), sha256: row.sha256,
+              objectKey: row.object_key, uploadStatus: row.upload_status,
+            } : null;
+          }
           if (sql.includes("SELECT id FROM people WHERE id = ? AND archived_at IS NULL")) {
             const row = state.people.find((item) => item.id === params[0] && !item.archived_at);
             return row ? { id: row.id } : null;
@@ -233,7 +248,37 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
-          if (sql.startsWith("INSERT INTO ingestion_jobs")) {
+          if (sql.startsWith("UPDATE ingestion_file_manifest SET upload_status = 'uploaded'")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[2] && item.person_id === params[3] &&
+              ["pending_upload", "failed"].includes(item.upload_status) && !item.deleted_at
+            );
+            const person = state.people.find((item) => item.id === params[4] && !item.archived_at);
+            const job = state.importJobs.find((item) => item.id === params[5] && item.status !== "cancelled");
+            if (row && person && job) {
+              row.upload_status = "uploaded";
+              row.storage_object_id = params[0];
+              row.uploaded_at = params[1];
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          } else if (sql.startsWith("INSERT INTO storage_objects")) {
+            state.storageObjects.push({
+              id: params[0], person_id: params[1], provider: params[2],
+              bucket_name: params[3], object_key: params[4],
+              original_filename: params[5], content_type: params[6],
+              size_bytes: params[7], sha256: params[8], encryption_mode: params[9],
+              created_by: params[10], created_at: params[11],
+            });
+          } else if (sql.startsWith("INSERT INTO ingestion_job_events") && sql.includes("'upload_completed'")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[5] && item.storage_object_id === params[6] && item.upload_status === "uploaded"
+            );
+            if (row) state.importEvents.push({
+              id: params[0], job_id: params[1], event_type: "upload_completed",
+              details_json: params[2], created_by: params[3], created_at: params[4],
+            });
+          } else if (sql.startsWith("INSERT INTO ingestion_jobs")) {
             state.importJobs.push({
               id: params[0], person_id: params[1], job_type: "import",
               status: "queued", input_object_ids_json: "[]", attempts: 0,
@@ -251,7 +296,8 @@ function makeDb() {
             });
           } else if (sql.startsWith("INSERT INTO ingestion_job_events")) {
             state.importEvents.push({
-              id: params[0], job_id: params[1], event_type: "created",
+              id: params[0], job_id: params[1],
+              event_type: sql.includes("'upload_failed'") ? "upload_failed" : "created",
               details_json: params[2], created_by: params[3], created_at: params[4],
             });
           } else if (sql.startsWith("INSERT OR IGNORE INTO admin_users")) {
@@ -336,6 +382,21 @@ function makeDb() {
               id: params[0], actor_id: params[1], action: params[2],
               target_type: "evidence_item", target_id: params[3],
               details_json: params[4], created_at: params[5],
+            });
+          } else if (sql.startsWith("INSERT INTO audit_log") && sql.includes("'import.file.upload'")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[5] && item.storage_object_id === params[6] && item.upload_status === "uploaded"
+            );
+            if (row) state.audits.push({
+              id: params[0], actor_id: params[1], action: "import.file.upload",
+              target_type: "ingestion_file", target_id: params[2],
+              details_json: params[3], created_at: params[4],
+            });
+          } else if (sql.startsWith("INSERT INTO audit_log") && sql.includes("'import.file.upload_failed'")) {
+            state.audits.push({
+              id: params[0], actor_id: params[1], action: "import.file.upload_failed",
+              target_type: "ingestion_file", target_id: params[2],
+              details_json: params[3], created_at: params[4],
             });
           } else if (sql.startsWith("INSERT INTO audit_log")) {
             const parameterizedAction = sql.includes("VALUES (?, ?, ?, 'person'");
@@ -1145,6 +1206,185 @@ test("import manifest API rejects cross-origin writes, invalid metadata, and arc
   assert.equal(DB.state.importJobs.length, 0);
   assert.equal(DB.state.importFiles.length, 0);
   assert.equal(DB.state.importEvents.length, 0);
+});
+
+
+test("admin can stream an import file to Tigris and records verified storage metadata", async (t) => {
+  const DB = makeDb();
+  const env = {
+    ...envFor(DB),
+    STORAGE_PROVIDER: "tigris",
+    STORAGE_BUCKET: "persona-mirror-dev",
+    STORAGE_ACCESS_KEY_ID: "tid_testaccess",
+    STORAGE_SECRET_ACCESS_KEY: "tsec_testsecret",
+  };
+  const bytes = new TextEncoder().encode("temporary non-personal import test");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const now = "2026-12-26T12:00:00.000Z";
+  DB.state.people.push({
+    id: "person-import-upload", display_name: "上传测试人物", notes: "",
+    created_at: now, updated_at: now, archived_at: null,
+  });
+  DB.state.importJobs.push({
+    id: "job-upload-1", person_id: "person-import-upload", job_type: "import",
+    status: "queued", attempts: 0, max_attempts: 3,
+  });
+  DB.state.importFiles.push({
+    id: "file-upload-1", person_id: "person-import-upload", job_id: "job-upload-1",
+    source_kind: "chat_text", original_filename: "chat.txt", content_type: "text/plain",
+    size_bytes: bytes.byteLength, sha256,
+    object_key: "people/person-import-upload/imports/file-upload-1/" + sha256,
+    upload_status: "pending_upload", deleted_at: null,
+  });
+
+  let stored = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    if (init.method === "PUT") {
+      const uploaded = new Uint8Array(await new Response(init.body).arrayBuffer());
+      const checksum = createHash("sha256").update(uploaded).digest("base64");
+      if (init.headers["x-amz-checksum-sha256"] !== checksum) {
+        return new Response("BadDigest", { status: 400 });
+      }
+      stored = {
+        bytes: uploaded,
+        contentType: init.headers["Content-Type"],
+        sha256: init.headers["x-amz-meta-sha256"],
+        checksum,
+      };
+      return new Response(null, { status: 200 });
+    }
+    if (init.method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "content-length": String(stored.bytes.byteLength),
+          "content-type": stored.contentType,
+          "x-amz-meta-sha256": stored.sha256,
+          "x-amz-checksum-sha256": stored.checksum,
+          etag: '"test-upload-etag"',
+        },
+      });
+    }
+    if (init.method === "DELETE") {
+      stored = null;
+      return new Response(null, { status: 204 });
+    }
+    throw new Error("Unexpected storage method");
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-import-upload/imports/file-upload-1/upload", {
+      method: "POST",
+      headers: {
+        "Origin": "https://dev.example.test",
+        "Content-Type": "text/plain",
+        "Content-Length": String(bytes.byteLength),
+      },
+      body: bytes,
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.file.uploadStatus, "uploaded");
+  assert.equal(body.file.sha256, sha256);
+  assert.equal(DB.state.importFiles[0].upload_status, "uploaded");
+  assert.ok(DB.state.importFiles[0].storage_object_id);
+  assert.equal(DB.state.storageObjects.length, 1);
+  assert.equal(DB.state.storageObjects[0].bucket_name, "persona-mirror-dev");
+  assert.equal(DB.state.importEvents.at(-1).event_type, "upload_completed");
+  assert.equal(DB.state.audits.at(-1).action, "import.file.upload");
+  assert.equal(stored.bytes.byteLength, bytes.byteLength);
+
+  const originalStored = stored;
+  const retry = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-import-upload/imports/file-upload-1/upload", {
+      method: "POST",
+      headers: {
+        "Origin": "https://dev.example.test",
+        "Content-Type": "text/plain",
+        "Content-Length": String(bytes.byteLength),
+      },
+      body: bytes,
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).alreadyUploaded, true);
+  assert.equal(stored, originalStored);
+  assert.equal(DB.state.storageObjects.length, 1);
+});
+
+test("import upload rejects cross-origin, size, MIME, and missing-length requests before storage", async (t) => {
+  const DB = makeDb();
+  const env = {
+    ...envFor(DB),
+    STORAGE_PROVIDER: "tigris",
+    STORAGE_BUCKET: "persona-mirror-dev",
+    STORAGE_ACCESS_KEY_ID: "tid_testaccess",
+    STORAGE_SECRET_ACCESS_KEY: "tsec_testsecret",
+  };
+  const bytes = new TextEncoder().encode("upload");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  DB.state.people.push({
+    id: "person-upload-guard", display_name: "上传限制测试", notes: "",
+    created_at: "2026-12-26T12:00:00.000Z", updated_at: "2026-12-26T12:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.importJobs.push({ id: "job-upload-guard", person_id: "person-upload-guard", status: "queued" });
+  DB.state.importFiles.push({
+    id: "file-upload-guard", person_id: "person-upload-guard", job_id: "job-upload-guard",
+    original_filename: "upload.txt", content_type: "text/plain", size_bytes: bytes.byteLength,
+    sha256, object_key: "people/person-upload-guard/imports/file-upload-guard/" + sha256,
+    upload_status: "pending_upload", deleted_at: null,
+  });
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => { fetchCount += 1; return new Response(null, { status: 500 }); };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const url = "https://dev.example.test/api/admin/people/person-upload-guard/imports/file-upload-guard/upload";
+  const post = (headers, payload = bytes) => worker.fetch(
+    new Request(url, { method: "POST", headers, body: payload }),
+    env,
+    ownerContext,
+  );
+
+  let response = await post({
+    "Origin": "https://attacker.example",
+    "Content-Type": "text/plain",
+    "Content-Length": String(bytes.byteLength),
+  });
+  assert.equal(response.status, 403);
+
+  response = await post({
+    "Origin": "https://dev.example.test",
+    "Content-Type": "text/plain",
+    "Content-Length": String(bytes.byteLength + 1),
+  });
+  assert.equal(response.status, 413);
+
+  response = await post({
+    "Origin": "https://dev.example.test",
+    "Content-Type": "application/json",
+    "Content-Length": String(bytes.byteLength),
+  });
+  assert.equal(response.status, 415);
+
+  const missingLength = new Request(url, {
+    method: "POST",
+    headers: { "Origin": "https://dev.example.test", "Content-Type": "text/plain" },
+    body: bytes,
+  });
+  response = await worker.fetch(missingLength, env, ownerContext);
+  assert.equal(response.status, 411);
+  assert.equal(fetchCount, 0);
+  assert.equal(DB.state.importFiles[0].upload_status, "pending_upload");
+  assert.equal(DB.state.storageObjects.length, 0);
 });
 
 test("public AI, sharing, and storage APIs stay unavailable", async () => {
