@@ -17,7 +17,7 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行并核对，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api，绑定开发 D1。
-- 当前已部署 Worker 版本仍为既有管理基础版本（部署版本 ID：3190c809-7cf5-46b4-bd9b-4b78dbe78d9f）；本轮扩展的档案管理 API 仅提交在 GitHub 开发分支，尚未上传或部署到 Cloudflare。
+- 当前 Cloudflare 生效 Worker Version ID：f3b13353-9afa-461d-8595-3063ed3953d5；Deployment ID：a3cedeec-50ad-4a35-b412-25d7b60d1254（此前的 3190c809-7cf5-46b4-bd9b-4b78dbe78d9f 是前一版本）。本轮扩展的档案管理 API 仅提交在 GitHub 开发分支，尚未上传或部署到 Cloudflare。
 - 上传仅替换 Worker 模块代码；已复核原 D1 绑定与 6 个 Tigris Secret 绑定仍存在。
 - Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由，没有开放公网入口。
 - 最近一次 Secret 更新已生成并部署新的 Worker 版本，D1 与 Tigris 绑定保持存在。
