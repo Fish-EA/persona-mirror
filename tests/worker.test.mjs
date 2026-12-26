@@ -400,7 +400,7 @@ function makeDb() {
             }
             return { success: true, meta: { changes: row ? 1 : 0 } };
           }
-          if (sql.startsWith("UPDATE jobs")) {
+          if (sql.startsWith("UPDATE ingestion_jobs")) {
             let row = null;
             if (sql.includes("SET status = 'running'")) {
               row = state.importJobs.find((item) => item.id === params[4] && item.status === "queued" &&
@@ -1927,6 +1927,165 @@ test("expired import leases are reclaimed by the scheduled handler", async () =>
   assert.equal(DB.state.importJobs[0].error_code, "lease_expired_max_attempts");
   assert.equal(DB.state.importJobs[0].lease_token, null);
   assert.equal(DB.state.importEvents.at(-1).event_type, "processing_failed");
+});
+
+
+test("owner can delete a raw uploaded file while retaining derived evidence and revisions", async () => {
+  const DB = makeDb();
+  const now = "2026-12-27T10:00:00.000Z";
+  const env = {
+    ...envFor(DB),
+    STORAGE_PROVIDER: "tigris",
+    STORAGE_BUCKET: "persona-mirror-dev",
+    STORAGE_ACCESS_KEY_ID: "tid_testaccess",
+    STORAGE_SECRET_ACCESS_KEY: "tsec_testsecret",
+  };
+  DB.state.people.push({
+    id: "person-delete", display_name: "原始资料删除测试", notes: "",
+    created_at: now, updated_at: now, archived_at: null,
+  });
+  DB.state.importJobs.push({
+    id: "job-delete", person_id: "person-delete", job_type: "import",
+    status: "succeeded", attempts: 1, max_attempts: 3, created_at: now,
+  });
+  DB.state.importFiles.push({
+    id: "file-delete", person_id: "person-delete", job_id: "job-delete",
+    source_kind: "chat_text", original_filename: "conversation.txt",
+    content_type: "text/plain", size_bytes: 10, sha256: "a".repeat(64),
+    object_key: "people/person-delete/imports/file-delete/" + "a".repeat(64),
+    storage_object_id: "storage-delete", upload_status: "uploaded",
+    deletion_status: "active", delete_attempts: 0, deleted_at: null,
+  });
+  DB.state.storageObjects.push({
+    id: "storage-delete", person_id: "person-delete", object_key: DB.state.importFiles[0].object_key,
+    deleted_at: null,
+  });
+  DB.state.evidence.push({
+    id: "evidence-retained", person_id: "person-delete", source_type: "chat_text",
+    speaker: "本人", excerpt: "这条证据应在原始文件删除后保留",
+    context_text: "已从 conversation.txt 提取", verification_state: "unreviewed",
+    created_at: now, updated_at: now, deleted_at: null,
+  });
+
+  const originalFetch = globalThis.fetch;
+  let deletedUrl = "";
+  globalThis.fetch = async (url, init) => {
+    assert.equal(init.method, "DELETE");
+    deletedUrl = String(url);
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://dev.example.test/api/admin/people/person-delete/imports/file-delete/delete",
+      { method: "POST", headers: { Origin: "https://dev.example.test" } },
+    ), env, ownerContext);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.deletionStatus, "deleted");
+    assert.equal(body.rawObjectDeleted, true);
+    assert.equal(body.evidenceRetained, true);
+    assert.match(deletedUrl, /persona-mirror-dev\.t3\.storage\.dev/);
+    assert.equal(DB.state.importFiles[0].upload_status, "deleted");
+    assert.equal(DB.state.importFiles[0].deletion_status, "deleted");
+    assert.ok(DB.state.importFiles[0].deleted_at);
+    assert.ok(DB.state.storageObjects[0].deleted_at);
+    assert.equal(DB.state.importJobs[0].status, "succeeded");
+    assert.equal(DB.state.evidence[0].deleted_at, null);
+    assert.deepEqual(DB.state.importFileEvents.map((event) => event.event_type), [
+      "delete_requested", "delete_completed",
+    ]);
+    assert.ok(DB.state.audits.some((event) => event.action === "import.file.delete_requested"));
+    assert.ok(DB.state.audits.some((event) => event.action === "import.file.delete_completed"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("failed object deletion is queued for scheduled retry without losing the tombstone", async () => {
+  const DB = makeDb();
+  const now = "2026-12-27T10:00:00.000Z";
+  const env = {
+    ...envFor(DB),
+    STORAGE_PROVIDER: "tigris",
+    STORAGE_BUCKET: "persona-mirror-dev",
+    STORAGE_ACCESS_KEY_ID: "tid_testaccess",
+    STORAGE_SECRET_ACCESS_KEY: "tsec_testsecret",
+  };
+  DB.state.people.push({
+    id: "person-delete-retry", display_name: "删除重试测试", notes: "",
+    created_at: now, updated_at: now, archived_at: null,
+  });
+  DB.state.importJobs.push({
+    id: "job-delete-retry", person_id: "person-delete-retry", job_type: "import",
+    status: "queued", attempts: 0, max_attempts: 3, created_at: now,
+  });
+  DB.state.importFiles.push({
+    id: "file-delete-retry", person_id: "person-delete-retry", job_id: "job-delete-retry",
+    source_kind: "chat_text", original_filename: "pending.txt",
+    content_type: "text/plain", size_bytes: 8, sha256: "b".repeat(64),
+    object_key: "people/person-delete-retry/imports/file-delete-retry/" + "b".repeat(64),
+    upload_status: "pending_upload", deletion_status: "active", delete_attempts: 0,
+    deleted_at: null,
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(init.method, "DELETE");
+    return new Response("temporary failure", { status: 503 });
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://dev.example.test/api/admin/people/person-delete-retry/imports/file-delete-retry/delete",
+      { method: "POST", headers: { Origin: "https://dev.example.test" } },
+    ), env, ownerContext);
+    assert.equal(response.status, 202);
+    const body = await response.json();
+    assert.equal(body.deletionStatus, "pending");
+    assert.equal(body.errorCode, "storage_delete_temporary_failure");
+    assert.equal(DB.state.importFiles[0].upload_status, "deleted");
+    assert.equal(DB.state.importFiles[0].deletion_status, "pending");
+    assert.equal(DB.state.importFiles[0].delete_attempts, 1);
+    assert.ok(DB.state.importFiles[0].delete_available_at);
+    assert.equal(DB.state.importJobs[0].status, "cancelled");
+    assert.ok(DB.state.importFileEvents.some((event) => event.event_type === "delete_retry_scheduled"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("raw file deletion rejects cross-origin requests and files in a running job", async () => {
+  const DB = makeDb();
+  const now = "2026-12-27T10:00:00.000Z";
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-delete-guard", display_name: "删除保护测试", notes: "",
+    created_at: now, updated_at: now, archived_at: null,
+  });
+  DB.state.importJobs.push({
+    id: "job-delete-running", person_id: "person-delete-guard", job_type: "import",
+    status: "running", attempts: 1, max_attempts: 3, created_at: now,
+  });
+  DB.state.importFiles.push({
+    id: "file-delete-running", person_id: "person-delete-guard", job_id: "job-delete-running",
+    source_kind: "chat_text", original_filename: "running.txt",
+    content_type: "text/plain", size_bytes: 8, sha256: "c".repeat(64),
+    object_key: "people/person-delete-guard/imports/file-delete-running/" + "c".repeat(64),
+    upload_status: "uploaded", deletion_status: "active", deleted_at: null,
+  });
+
+  let response = await worker.fetch(new Request(
+    "https://dev.example.test/api/admin/people/person-delete-guard/imports/file-delete-running/delete",
+    { method: "POST", headers: { Origin: "https://attacker.example" } },
+  ), env, ownerContext);
+  assert.equal(response.status, 403);
+  response = await worker.fetch(new Request(
+    "https://dev.example.test/api/admin/people/person-delete-guard/imports/file-delete-running/delete",
+    { method: "POST", headers: { Origin: "https://dev.example.test" } },
+  ), env, ownerContext);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "import_job_processing");
+  assert.equal(DB.state.importFiles[0].deletion_status, "active");
+  assert.equal(DB.state.importFiles[0].deleted_at, null);
 });
 
 test("import job lifecycle actions reject cross-origin and malformed lease tokens", async () => {
