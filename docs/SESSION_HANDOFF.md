@@ -149,6 +149,7 @@ Cloudflare 账户名称：`Fish`
 - 供应商补充核实：Tigris 官方支持 ListObjectsV2（前缀/分页）和 ListObjectVersions；当前项目源码尚未接入这些接口。
 - Tigris Soft Delete 若启用，普通 DELETE 仅将对象变成可恢复版本（保留 7–90 天，首次启用默认 7 天）；永久 purge 必须按 versionId 执行，带 `X-Tigris-Soft-Delete: true`。Snapshot Bucket 的在线删除不会清理旧快照；Object Lock / Legal Hold 可能阻止 purge。
 - 当前真实 Bucket 的 Soft Delete、retention、Snapshot、Object Lock / Legal Hold 设置尚未核验。当前单文件 `deletion_status='deleted'` 仅代表常规 DELETE 成功/404，不表示所有副本永久清除。
+- Snapshot Bucket 的普通无 versionId DELETE 只创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 与所有快照中清掉该版本。若同时启用 Soft Delete，还需永久 purge。Tigris 官方可用 ListBuckets + `X-Tigris-Snapshot` 列举快照，并用 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查某个快照。
 - D1 Time Travel：当前 D1 version=production 支持；Free 计划保留 7 天 / Paid 30 天，实际账户计划未知。恢复旧时间点会原地覆盖并可能复活已擦除资料；需要讨论非逐人化的全局恢复水位。
 - 当前 Worker Logs 持久化、10% 采样、query-string redaction 开启；Cloudflare 官方说明 Workers Logs 最长 7 天。Invocation Logs 包含 URL/path/headers、不包含 body；无 console 自定义日志不等于没有平台 Invocation Logs。
 
