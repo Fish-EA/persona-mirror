@@ -1686,3 +1686,158 @@ test("admin mutations reject a missing or non-same-origin Origin header", async 
   assert.equal(DB.state.people.length, 0);
   assert.equal(DB.state.audits.length, 0);
 });
+
+test("owner can claim an uploaded import job, heartbeat its lease, and complete it once", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  const now = new Date().toISOString();
+  DB.state.people.push({
+    id: "person-claim", display_name: "领取测试", notes: "",
+    created_at: now, updated_at: now, archived_at: null,
+  });
+  DB.state.importJobs.push({
+    id: "job-claim", person_id: "person-claim", job_type: "import",
+    status: "queued", attempts: 0, max_attempts: 3,
+    available_at: "2026-01-01T00:00:00.000Z", created_at: now, updated_at: now,
+  });
+  DB.state.importFiles.push({
+    id: "file-claim", person_id: "person-claim", job_id: "job-claim",
+    source_kind: "chat_text", origin: "manual_upload", original_filename: "chat.txt",
+    content_type: "text/plain", size_bytes: 10, sha256: "a".repeat(64),
+    object_key: "people/person-claim/imports/file-claim/" + "a".repeat(64),
+    upload_status: "uploaded", deleted_at: null,
+  });
+
+  const claimUrl = "https://dev.example.test/api/admin/imports/claim";
+  let response = await worker.fetch(new Request(claimUrl, {
+    method: "POST", headers: { Origin: "https://dev.example.test" },
+  }), env, ownerContext);
+  assert.equal(response.status, 200);
+  const claimed = await response.json();
+  assert.equal(claimed.job.id, "job-claim");
+  assert.equal(claimed.job.status, "running");
+  assert.equal(claimed.job.attempts, 1);
+  assert.match(claimed.job.leaseToken, /^[0-9a-f-]{36}$/i);
+  assert.equal(claimed.job.files.length, 1);
+  assert.equal(DB.state.importEvents.at(-1).event_type, "processing_started");
+
+  const actionUrl = "https://dev.example.test/api/admin/people/person-claim/imports/job-claim/";
+  response = await worker.fetch(new Request(actionUrl + "heartbeat", {
+    method: "POST",
+    headers: { Origin: "https://dev.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ leaseToken: claimed.job.leaseToken }),
+  }), env, ownerContext);
+  assert.equal(response.status, 200);
+  assert.ok((await response.json()).leaseExpiresAt);
+
+  response = await worker.fetch(new Request(actionUrl + "complete", {
+    method: "POST",
+    headers: { Origin: "https://dev.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      leaseToken: claimed.job.leaseToken,
+      result: { fileCount: 1, evidenceCount: 0 },
+    }),
+  }), env, ownerContext);
+  assert.equal(response.status, 200);
+  assert.equal(DB.state.importJobs[0].status, "succeeded");
+  assert.equal(DB.state.importJobs[0].lease_token, null);
+  assert.equal(DB.state.importEvents.at(-1).event_type, "processing_succeeded");
+
+  response = await worker.fetch(new Request(actionUrl + "complete", {
+    method: "POST",
+    headers: { Origin: "https://dev.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ leaseToken: claimed.job.leaseToken, result: {} }),
+  }), env, ownerContext);
+  assert.equal(response.status, 409);
+});
+
+test("failed import processing is requeued with backoff or reaches a terminal failure", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  const now = new Date().toISOString();
+  DB.state.people.push({
+    id: "person-fail", display_name: "失败重试测试", notes: "",
+    created_at: now, updated_at: now, archived_at: null,
+  });
+  DB.state.importJobs.push({
+    id: "job-fail", person_id: "person-fail", job_type: "import",
+    status: "queued", attempts: 0, max_attempts: 2,
+    available_at: "2026-01-01T00:00:00.000Z", created_at: now, updated_at: now,
+  });
+  DB.state.importFiles.push({
+    id: "file-fail", person_id: "person-fail", job_id: "job-fail",
+    source_kind: "chat_text", origin: "manual_upload", original_filename: "chat.txt",
+    content_type: "text/plain", size_bytes: 10, sha256: "b".repeat(64),
+    object_key: "people/person-fail/imports/file-fail/" + "b".repeat(64),
+    upload_status: "uploaded", deleted_at: null,
+  });
+
+  const claim = () => worker.fetch(new Request("https://dev.example.test/api/admin/imports/claim", {
+    method: "POST", headers: { Origin: "https://dev.example.test" },
+  }), env, ownerContext);
+  let response = await claim();
+  const first = await response.json();
+  const action = "https://dev.example.test/api/admin/people/person-fail/imports/job-fail/fail";
+  response = await worker.fetch(new Request(action, {
+    method: "POST",
+    headers: { Origin: "https://dev.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ leaseToken: first.job.leaseToken, errorCode: "temporary_storage_error" }),
+  }), env, ownerContext);
+  assert.equal(response.status, 200);
+  const retry = await response.json();
+  assert.equal(retry.status, "queued");
+  assert.equal(DB.state.importJobs[0].attempts, 1);
+  assert.equal(DB.state.importEvents.at(-1).event_type, "retry_scheduled");
+  assert.ok(Date.parse(retry.availableAt) >= Date.now() + 29_000);
+
+  DB.state.importJobs[0].available_at = "2026-01-01T00:00:00.000Z";
+  response = await claim();
+  const second = await response.json();
+  response = await worker.fetch(new Request(action, {
+    method: "POST",
+    headers: { Origin: "https://dev.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      leaseToken: second.job.leaseToken,
+      errorCode: "permanent_parse_error",
+      retryable: false,
+    }),
+  }), env, ownerContext);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).status, "failed");
+  assert.equal(DB.state.importJobs[0].status, "failed");
+  assert.equal(DB.state.importEvents.at(-1).event_type, "processing_failed");
+});
+
+test("expired import leases are reclaimed by the scheduled handler", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  const now = new Date().toISOString();
+  DB.state.importJobs.push({
+    id: "job-expired", person_id: "person-expired", job_type: "import",
+    status: "running", attempts: 3, max_attempts: 3, available_at: now,
+    lease_token: "8f6b92c1-4944-4270-a2c8-7316b899d44c",
+    lease_expires_at: "2020-01-01T00:00:00.000Z",
+    created_at: now, updated_at: now,
+  });
+  await worker.scheduled({ scheduledTime: Date.now() }, env, {});
+  assert.equal(DB.state.importJobs[0].status, "failed");
+  assert.equal(DB.state.importJobs[0].error_code, "lease_expired_max_attempts");
+  assert.equal(DB.state.importJobs[0].lease_token, null);
+  assert.equal(DB.state.importEvents.at(-1).event_type, "processing_failed");
+});
+
+test("import job lifecycle actions reject cross-origin and malformed lease tokens", async () => {
+  const env = envFor(makeDb());
+  let response = await worker.fetch(new Request("https://dev.example.test/api/admin/imports/claim", {
+    method: "POST", headers: { Origin: "https://attacker.example" },
+  }), env, ownerContext);
+  assert.equal(response.status, 403);
+
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-x/imports/job-x/heartbeat", {
+    method: "POST",
+    headers: { Origin: "https://dev.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ leaseToken: "not-a-uuid" }),
+  }), env, ownerContext);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "invalid_import_lease_token");
+});
