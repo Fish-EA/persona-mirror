@@ -128,6 +128,21 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM ingestion_file_manifest f") && sql.includes("f.person_id = ?")) {
+            return {
+              results: state.importFiles
+                .filter((item) => item.person_id === params[0] && !item.deleted_at)
+                .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+                .slice(0, Number(params[1]))
+                .map((item) => ({
+                  id: item.id, jobId: item.job_id, sourceKind: item.source_kind,
+                  originalFilename: item.original_filename, contentType: item.content_type,
+                  sizeBytes: item.size_bytes, sha256: item.sha256,
+                  uploadStatus: item.upload_status, createdAt: item.created_at,
+                  uploadedAt: item.uploaded_at || null,
+                })),
+            };
+          }
           if (sql.includes("FROM ingestion_file_manifest WHERE job_id = ?")) {
             return {
               results: state.importFiles.filter((item) => item.job_id === params[0] && !item.deleted_at)
@@ -150,7 +165,7 @@ function makeDb() {
                     maxAttempts: job.max_attempts, errorCode: job.error_code,
                     createdAt: job.created_at, updatedAt: job.updated_at,
                     fileCount: files.length,
-                    pendingUploadCount: files.filter((file) => file.upload_status === "pending_upload").length,
+                    pendingUploadCount: files.filter((file) => ["pending_upload", "failed"].includes(file.upload_status)).length,
                     totalBytes: files.reduce((sum, file) => sum + file.size_bytes, 0),
                   };
                 }),
@@ -1167,6 +1182,10 @@ test("admin can register import manifests with idempotency, deduplication, and j
   assert.equal(list.jobs[0].fileCount, 2);
   assert.equal(list.jobs[0].pendingUploadCount, 2);
   assert.equal(list.jobs[0].totalBytes, 12288);
+  assert.equal(list.files.length, 2);
+  assert.ok(list.files.every((item) => item.uploadStatus === "pending_upload"));
+  assert.equal(list.files[0].sha256.length, 64);
+  assert.ok(list.files.every((item) => item.jobId === list.jobs[0].id));
 });
 
 test("import manifest API rejects cross-origin writes, invalid metadata, and archived people", async () => {
@@ -1461,6 +1480,13 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(script, /\/revisions/);
   assert.match(script, /submitEvidenceRevision/);
   assert.match(script, /refreshActivePersonSummary/);
+  assert.match(script, /sha256File/);
+  assert.match(script, /crypto\.subtle\.digest/);
+  assert.match(script, /uploadFileWithProgress/);
+  assert.match(script, /XMLHttpRequest/);
+  assert.match(script, /loadImports/);
+  assert.match(script, /pending_upload/);
+  assert.match(script, /最多选择 10 个文件/);
   assert.match(script, /evidence-edit-reason/);
   assert.match(script, /保存为新版本/);
   assert.match(script, /evidence-search.*addEventListener/);
@@ -1475,11 +1501,17 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(html, /id="evidence-detail-dialog"/);
   assert.match(html, /id="evidence-edit-form"/);
   assert.match(html, /id="evidence-edit-reason"/);
+  assert.match(html, /id="import-file-input"/);
+  assert.match(html, /id="import-source-kind"/);
+  assert.match(html, /id="import-upload-button"/);
+  assert.match(html, /id="import-job-list"/);
   const css = await (await worker.fetch(
     new Request("https://dev.example.test/admin/styles.css"), env, ownerContext
   )).text();
   assert.match(css, /\.evidence-card/);
   assert.match(css, /\.revision-item/);
+  assert.match(css, /\.import-job-card/);
+  assert.match(css, /\.import-progress-bar/);
 });
 
 test("collection room rejects unsupported methods", async () => {
