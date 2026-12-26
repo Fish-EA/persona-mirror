@@ -150,7 +150,7 @@ Cloudflare 账户名称：`Fish`
 - 当前 Worker 没有 public share / survey submit 路由；`share_links` 与 `survey_submissions` 仅为预建表。
 - Tigris key 使用 `people/{personId}/imports/{fileId}/{sha256}`；现有对象操作只支持单 key，尚无按人物前缀列举对象能力。
 - 参与者本地浏览器还会保存问卷、最近生成结果和 IndexedDB 声音样本；下载 ZIP 及 ATiLink `state/voice_packs` 是设备本地副本。
-- 人格生成的答卷会发送到用户选择的 AI 服务商；供应商留存不由本 Worker 控制。
+- 未来分享链接流程：答题者只填写问卷；管理员配置服务商凭据/模型目录/默认策略；分享者只可选择管理员批准的策略/覆盖；后台 role-router 按岗位选择模型。答卷会发送到项目后台选定的 AI 服务商，而不是答题者个人选择的服务商。独立 SOULPRINT 本地模式仍保留使用者自配服务商的旧路径。供应商留存不由本 Worker 控制。
 - 以上边界已详细写入 `docs/PERSON_DATA_ERASURE.md`。项目云端清理不能被夸大为自动删除所有设备和第三方副本。
 - 当前只读；没有 migration 0006，没有数据库写入、Tigris 网络操作或 Worker 部署。
 - 供应商补充核实：Tigris 官方支持 ListObjectsV2（前缀/分页）和 ListObjectVersions；当前项目源码尚未接入这些接口。
