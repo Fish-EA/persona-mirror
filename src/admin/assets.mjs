@@ -494,6 +494,11 @@ export const ADMIN_JS = String.raw`(() => {
       import_job_processing: "该任务正在处理，暂时不能删除其中的文件。",
       import_job_has_no_active_files: "该任务没有可处理的原始文件，无法重新排队。",
       import_file_delete_conflict: "文件状态刚刚发生变化，请刷新导入记录后再试。",
+      storage_delete_temporary_failure: "对象存储暂时未能删除文件，系统会自动重试。",
+      storage_delete_rejected: "对象存储拒绝了删除请求，请检查存储权限或配置。",
+      storage_delete_unavailable: "暂时无法连接对象存储，系统会自动重试。",
+      storage_not_configured: "对象存储尚未配置，删除请求会保留并等待后续重试。",
+      all_import_files_deleted: "所有原始文件已请求删除，任务已自动取消。",
       upload_body_required: "没有读取到文件内容，请重新选择文件。",
       content_length_required: "浏览器没有提供文件长度信息，请更换浏览器后重试。",
 
@@ -934,7 +939,7 @@ export const ADMIN_JS = String.raw`(() => {
     pdf: "application/pdf", zip: "application/zip", bin: "application/octet-stream",
   };
   const IMPORT_JOB_LABELS = {
-    queued: "等待处理", processing: "处理中", completed: "已完成",
+    queued: "等待处理", running: "处理中", succeeded: "已完成",
     failed: "处理失败", cancelled: "已取消",
   };
   const IMPORT_FILE_LABELS = {
@@ -1054,6 +1059,9 @@ export const ADMIN_JS = String.raw`(() => {
         "当前文件 " + activeFiles.length + " 个 · 已上传 " + uploaded + " · 待上传 " + pending +
         " · 失败 " + failed + (deleted ? " · 已删除 " + deleted : "") +
         " · " + formatBytes(job.totalBytes)));
+      if (job.errorCode) {
+        card.append(element("p", "import-job-meta import-error-note", friendlyError(job.errorCode)));
+      }
       const fileList = element("div", "import-file-list");
       files.forEach((file) => {
         const row = element("div", "import-file-row");
@@ -1062,11 +1070,17 @@ export const ADMIN_JS = String.raw`(() => {
         details.append(element("small", "", formatBytes(file.sizeBytes) + " · " + file.contentType));
         row.append(details);
         const statusText = file.deletionStatus === "pending"
-          ? "正在清理原始文件"
+          ? "原始文件清理待完成"
           : (IMPORT_FILE_LABELS[file.uploadStatus] || "状态未知");
         const statusClass = file.deletionStatus === "pending" || file.uploadStatus === "failed" ? "failed" :
           (file.uploadStatus === "uploaded" ? "uploaded" : "");
         row.append(element("span", "import-status" + (statusClass ? " " + statusClass : ""), statusText));
+        if (file.deletionStatus === "pending") {
+          const retryDetails = file.deletionErrorCode
+            ? "清理状态：" + friendlyError(file.deletionErrorCode)
+            : "系统已登记清理请求，将自动重试确认对象是否已删除。";
+          row.append(element("small", "import-delete-note", retryDetails));
+        }
         if (!file.deletedAt && file.deletionStatus === "active") {
           const remove = element("button", "row-button", "删除原始文件");
           remove.type = "button";
