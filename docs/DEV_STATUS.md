@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit cc7b5e4167ddd672c489b8466a391e010c0787c2，53 项测试全部通过，独立 HTML 构建通过。
+- 最新完整 CI：commit db960ccbeb0fb1994d1e3910a7cd8eb9baf4ac16，57 项测试全部通过，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
