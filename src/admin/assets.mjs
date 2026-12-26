@@ -1,0 +1,611 @@
+export const ADMIN_HTML = String.raw\`<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f1ea">
+  <meta name="robots" content="noindex,nofollow">
+  <title>采集室 · Persona Mirror</title>
+  <link rel="stylesheet" href="/admin/styles.css">
+  <script src="/admin/app.js" defer></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar">
+      <a class="brand" href="/admin" aria-label="采集室首页">
+        <span class="brand-mark">采</span>
+        <span class="brand-copy"><strong>采集室</strong><small>PERSONA MIRROR</small></span>
+      </a>
+      <div class="workspace-label">工作台</div>
+      <nav class="nav-list" aria-label="管理导航">
+        <a class="nav-item active" href="/admin" aria-current="page"><span class="nav-icon">▦</span>人物档案</a>
+        <span class="nav-item muted" aria-disabled="true"><span class="nav-icon">◇</span>证据整理 <small>后续开放</small></span>
+        <span class="nav-item muted" aria-disabled="true"><span class="nav-icon">⌘</span>模型岗位 <small>后续开放</small></span>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="secure-dot"></span>
+        <div><strong>受保护的管理空间</strong><small>Cloudflare Access</small></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="crumb"><span>工作台</span><span class="slash">/</span><strong>人物档案</strong></div>
+        <div class="topbar-right"><span class="private-label"><span class="secure-dot"></span>仅管理员可见</span></div>
+      </header>
+
+      <section class="page">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">COLLECTION WORKSPACE</p>
+            <h1>人物档案</h1>
+            <p class="intro">把每个人的资料、证据与人格版本有序收集起来。</p>
+          </div>
+          <button class="button primary" id="create-button" type="button"><span class="plus">＋</span>新建档案</button>
+        </div>
+
+        <section class="stat-grid" aria-label="档案概况">
+          <article class="stat-card"><span class="stat-label">当前档案</span><strong id="stat-people">—</strong><span class="stat-hint">未归档人物</span></article>
+          <article class="stat-card"><span class="stat-label">人格档案</span><strong id="stat-profiles">—</strong><span class="stat-hint">已建立的档案版本线</span></article>
+          <article class="stat-card"><span class="stat-label">证据条目</span><strong id="stat-evidence">—</strong><span class="stat-hint">已采集素材与片段</span></article>
+          <article class="stat-card"><span class="stat-label">待核验</span><strong id="stat-pending">—</strong><span class="stat-hint">等待人工确认的证据</span></article>
+        </section>
+
+        <section class="list-panel">
+          <div class="list-heading">
+            <div><h2>档案列表</h2><p id="list-caption">正在读取档案…</p></div>
+            <label class="archive-switch"><input type="checkbox" id="show-archived"><span>显示已归档</span></label>
+          </div>
+          <div class="toolbar">
+            <label class="search-box"><span aria-hidden="true">⌕</span><input id="search-input" type="search" maxlength="80" placeholder="搜索姓名或备注…" autocomplete="off"><kbd>/</kbd></label>
+            <button class="button light" id="refresh-button" type="button">↻ <span>刷新</span></button>
+          </div>
+          <div id="people-list" class="people-list" aria-live="polite" aria-busy="true"></div>
+          <div id="empty-state" class="empty-state" hidden>
+            <div class="empty-symbol">◎</div>
+            <strong id="empty-title">还没有人物档案</strong>
+            <p id="empty-copy">新建一个档案，开始整理这个人的资料与证据。</p>
+            <button class="button primary" id="empty-create-button" type="button">新建第一个档案</button>
+          </div>
+          <p class="list-limit">最多显示最近更新的 100 条档案。</p>
+        </section>
+      </section>
+      <footer class="footer"><span>PERSONA MIRROR</span><span>资料仅用于授权的人格档案整理</span></footer>
+    </main>
+  </div>
+
+  <dialog class="dialog" id="create-dialog" aria-labelledby="create-title">
+    <form id="create-form" class="dialog-card">
+      <div class="dialog-head"><div><p class="eyebrow">NEW COLLECTION</p><h2 id="create-title">新建人物档案</h2></div><button class="icon-button" type="button" data-close="create-dialog" aria-label="关闭">×</button></div>
+      <label class="field"><span>人物名称 <i>必填</i></span><input id="create-name" name="displayName" maxlength="80" required placeholder="例如：林同学"></label>
+      <label class="field"><span>备注 <i>选填</i></span><textarea id="create-notes" name="notes" maxlength="1500" rows="4" placeholder="记录资料来源、采集背景或需要注意的事项…"></textarea></label>
+      <div class="dialog-actions"><button class="button light" type="button" data-close="create-dialog">取消</button><button class="button primary" type="submit" id="create-submit">创建档案</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog detail-dialog" id="detail-dialog" aria-labelledby="detail-title">
+    <form id="detail-form" class="dialog-card">
+      <div class="dialog-head"><div><p class="eyebrow">PERSON RECORD</p><h2 id="detail-title">人物档案</h2><p class="dialog-subtitle" id="detail-id"></p></div><button class="icon-button" type="button" data-close="detail-dialog" aria-label="关闭">×</button></div>
+      <div class="detail-metrics" id="detail-metrics"></div>
+      <label class="field"><span>人物名称</span><input id="detail-name" maxlength="80" required></label>
+      <label class="field"><span>备注</span><textarea id="detail-notes" maxlength="1500" rows="4"></textarea></label>
+      <section class="profile-section"><div class="section-title"><h3>人格档案</h3><span id="profile-count">0 条</span></div><div id="profile-list" class="profile-list"></div></section>
+      <div class="dialog-actions split-actions"><button class="button danger-quiet" id="archive-button" type="button">归档人物</button><div><button class="button light" type="button" data-close="detail-dialog">关闭</button><button class="button primary" type="submit" id="save-button">保存修改</button></div></div>
+    </form>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+</body>
+</html>\`;
+
+export const ADMIN_CSS = String.raw\`:root {
+  color-scheme: light;
+  --ink: #252923;
+  --muted: #7c8178;
+  --line: #e8e6df;
+  --paper: #f7f6f1;
+  --surface: #fff;
+  --green: #45634e;
+  --green-dark: #344c3b;
+  --green-soft: #edf2ec;
+  --gold: #b98c50;
+  --red: #a84e42;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-size: 14px; -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+.workspace { min-height: 100vh; display: grid; grid-template-columns: 246px minmax(0,1fr); }
+.sidebar { background: #242b25; color: #f3f1e9; padding: 27px 18px 20px; display: flex; flex-direction: column; min-height: 100vh; }
+.brand { display: flex; gap: 12px; align-items: center; padding: 0 9px 38px; }
+.brand-mark { width: 38px; height: 38px; border: 1px solid #8d9a8a; border-radius: 12px 12px 12px 4px; display: grid; place-items: center; color: #f1e5cf; font-family: serif; font-size: 20px; }
+.brand-copy { display: flex; flex-direction: column; gap: 4px; }
+.brand-copy strong { font-size: 17px; font-weight: 650; letter-spacing: .08em; }
+.brand-copy small { font-size: 9px; color: #aab4a7; letter-spacing: .19em; }
+.workspace-label { color: #8e9a8d; font-size: 10px; letter-spacing: .16em; padding: 0 12px 12px; text-transform: uppercase; }
+.nav-list { display: grid; gap: 5px; }
+.nav-item { min-height: 43px; padding: 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 12px; color: #c4ccc2; font-size: 13px; }
+.nav-item.active { background: #3a493c; color: #fff; }
+.nav-icon { width: 18px; font-size: 17px; text-align: center; color: #c1cdbd; }
+.nav-item.muted { color: #7e897e; cursor: default; }
+.nav-item small { margin-left: auto; font-size: 9px; color: #839083; }
+.sidebar-foot { margin-top: auto; border-top: 1px solid #414b42; padding: 18px 7px 4px; display: flex; gap: 10px; align-items: flex-start; }
+.sidebar-foot div { display: grid; gap: 4px; }
+.sidebar-foot strong { font-size: 11px; font-weight: 550; color: #dce3d9; }
+.sidebar-foot small { font-size: 10px; color: #879387; }
+.secure-dot { display: inline-block; width: 7px; height: 7px; flex: 0 0 7px; background: #8bb28d; border-radius: 50%; box-shadow: 0 0 0 3px rgba(139,178,141,.12); }
+.main { min-width: 0; display: flex; flex-direction: column; }
+.topbar { height: 66px; background: rgba(255,255,255,.72); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; padding: 0 42px; }
+.crumb { display: flex; gap: 11px; align-items: center; color: #92958d; font-size: 12px; }
+.crumb strong { color: #4b5149; font-weight: 600; }
+.slash { color: #c6c7c0; }
+.private-label { display: flex; align-items: center; gap: 9px; font-size: 11px; color: #798277; }
+.page { width: min(1120px,100%); margin: 0 auto; padding: 44px 42px 30px; flex: 1; }
+.page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 22px; margin-bottom: 27px; }
+.eyebrow { margin: 0 0 9px; font-size: 9px; letter-spacing: .19em; font-weight: 700; color: #9a927e; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); font-weight: 500; letter-spacing: .03em; margin: 0 0 8px; }
+.intro { color: var(--muted); font-size: 13px; margin: 0; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 39px; padding: 0 15px; border: 1px solid transparent; border-radius: 7px; font-size: 12px; font-weight: 600; transition: background .15s,border-color .15s,transform .15s; }
+.button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline: 3px solid rgba(83,119,91,.25); outline-offset: 2px; }
+.button:active { transform: translateY(1px); }
+.button.primary { background: var(--green); color: white; }
+.button.primary:hover { background: var(--green-dark); }
+.button.light { background: white; border-color: var(--line); color: #5f665d; }
+.button.light:hover { background: #f8f8f4; border-color: #d8d9d0; }
+.button .plus { font-size: 17px; line-height: 1; font-weight: 400; }
+.stat-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 13px; margin-bottom: 25px; }
+.stat-card { min-height: 112px; padding: 17px 18px; border: 1px solid var(--line); border-radius: 9px; background: #fff; display: flex; flex-direction: column; align-items: flex-start; }
+.stat-label { color: #81877e; font-size: 11px; }
+.stat-card strong { font-family: Georgia,serif; font-size: 29px; line-height: 1.2; font-weight: 500; margin: 7px 0 3px; color: #37443a; }
+.stat-hint { color: #a3a69e; font-size: 10px; }
+.list-panel { border: 1px solid var(--line); border-radius: 10px; background: #fff; overflow: hidden; }
+.list-heading { padding: 20px 22px 15px; display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.list-heading h2 { font-family: Georgia,"Songti SC",serif; font-size: 19px; font-weight: 500; margin: 0 0 5px; }
+.list-heading p { font-size: 11px; color: #969b92; margin: 0; }
+.archive-switch { display: flex; align-items: center; gap: 8px; color: #747b71; font-size: 11px; cursor: pointer; }
+.archive-switch input { accent-color: var(--green); }
+.toolbar { padding: 0 22px 16px; display: flex; gap: 9px; }
+.search-box { flex: 1; min-width: 0; height: 39px; border: 1px solid var(--line); background: #fbfbf9; border-radius: 7px; display: flex; align-items: center; gap: 9px; padding: 0 11px; color: #969a91; }
+.search-box > span { font-size: 20px; transform: rotate(-15deg); }
+.search-box input { outline: none; border: 0; background: transparent; min-width: 0; flex: 1; color: var(--ink); font-size: 12px; }
+.search-box input::placeholder { color: #b0b3ab; }
+.search-box kbd { border: 1px solid #e4e4de; background: white; border-radius: 4px; padding: 2px 5px; font: 10px ui-monospace,monospace; color: #a2a69d; }
+.people-list { border-top: 1px solid #efeee9; }
+.person-row { padding: 16px 22px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #f0efeb; }
+.person-row:last-child { border-bottom: 0; }
+.person-avatar { width: 39px; height: 39px; border-radius: 12px; background: #eef2eb; color: #54705a; display: grid; place-items: center; font-family: Georgia,serif; font-size: 17px; flex: 0 0 39px; }
+.person-row.archived .person-avatar { background: #f1f0ed; color: #999b93; }
+.person-main { min-width: 0; flex: 1; border: 0; background: transparent; padding: 0; text-align: left; color: inherit; cursor: pointer; }
+.person-name-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
+.person-name { font-size: 13px; font-weight: 650; color: #343b34; }
+.person-note { font-size: 11px; color: #92988e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(580px,60vw); }
+.person-meta { display: flex; gap: 13px; align-items: center; color: #8f958b; font-size: 10px; white-space: nowrap; }
+.person-meta b { color: #626e60; font-weight: 600; }
+.person-actions { display: flex; align-items: center; gap: 7px; }
+.tag { display: inline-flex; align-items: center; min-height: 19px; padding: 0 7px; border-radius: 4px; font-size: 9px; background: #f0f2ed; color: #627263; }
+.tag.archived { background: #f1f0ed; color: #8b8d85; }
+.row-button { min-height: 31px; padding: 0 10px; border: 1px solid #e8e8e2; background: white; border-radius: 6px; color: #6b7469; font-size: 10px; }
+.row-button:hover { background: #f8f8f4; }
+.empty-state { padding: 48px 20px 43px; text-align: center; }
+.empty-symbol { margin: 0 auto 11px; width: 44px; height: 44px; border: 1px solid #e5e9e2; color: #91a08d; border-radius: 50%; display: grid; place-items: center; font-family: Georgia,serif; font-size: 25px; }
+.empty-state strong { font-family: Georgia,"Songti SC",serif; font-size: 17px; font-weight: 500; }
+.empty-state p { font-size: 11px; color: #999e95; margin: 8px 0 18px; }
+.list-limit { font-size: 10px; color: #a8aca4; margin: 0; padding: 13px 22px; border-top: 1px solid #f0efeb; }
+.footer { border-top: 1px solid var(--line); padding: 17px 42px 20px; display: flex; justify-content: space-between; color: #a3a79e; font-size: 9px; letter-spacing: .08em; }
+.footer span:last-child { letter-spacing: 0; }
+.dialog { padding: 0; border: 0; background: transparent; width: min(520px,calc(100% - 28px)); max-width: none; max-height: min(90vh,820px); overflow: visible; }
+.dialog::backdrop { background: rgba(28,35,29,.48); backdrop-filter: blur(3px); }
+.dialog-card { max-height: min(90vh,820px); overflow-y: auto; border-radius: 13px; background: white; padding: 25px; box-shadow: 0 22px 70px rgba(24,31,24,.22); }
+.dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 22px; }
+.dialog-head .eyebrow { margin-bottom: 6px; }
+.dialog-head h2 { font-family: Georgia,"Songti SC",serif; font-weight: 500; font-size: 24px; margin: 0; }
+.dialog-subtitle { font: 10px ui-monospace,monospace; color: #a3a79f; margin: 6px 0 0; }
+.icon-button { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; background: white; color: #82877f; font-size: 21px; line-height: 1; }
+.field { display: grid; gap: 8px; margin-bottom: 16px; }
+.field > span { color: #687166; font-size: 11px; font-weight: 600; }
+.field i { margin-left: 5px; color: #a5a89f; font-style: normal; font-weight: 400; }
+.field input, .field textarea { width: 100%; border: 1px solid #e4e6df; border-radius: 7px; background: #fcfcfa; color: var(--ink); padding: 11px 12px; outline: none; font-size: 12px; resize: vertical; }
+.field input:focus, .field textarea:focus { border-color: #91a58f; background: white; }
+.field input::placeholder, .field textarea::placeholder { color: #b2b6ad; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
+.detail-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: -3px 0 18px; }
+.metric { border-radius: 7px; background: #f6f7f3; padding: 11px 12px; display: grid; gap: 4px; }
+.metric strong { font-family: Georgia,serif; font-weight: 500; font-size: 21px; color: #425546; }
+.metric span { color: #899086; font-size: 10px; }
+.profile-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
+.section-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.section-title h3 { font-size: 12px; margin: 0; font-weight: 650; }
+.section-title span { color: #9da197; font-size: 10px; }
+.profile-list { display: grid; gap: 7px; }
+.profile-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 11px; border: 1px solid #eeeee8; border-radius: 7px; }
+.profile-item strong { font-size: 11px; font-weight: 600; }
+.profile-item span { color: #92988e; font-size: 9px; }
+.profile-empty { color: #a2a79d; font-size: 11px; padding: 8px 0; }
+.split-actions { justify-content: space-between; align-items: center; border-top: 1px solid #efeee9; margin-top: 18px; padding-top: 16px; }
+.split-actions > div { display: flex; gap: 8px; }
+.button.danger-quiet { background: #fff; border-color: #f0e2df; color: var(--red); }
+.button.danger-quiet:hover { background: #fcf5f3; }
+.toast-region { position: fixed; z-index: 10; right: 22px; bottom: 22px; display: grid; gap: 8px; }
+.toast { max-width: min(360px,calc(100vw - 32px)); border-radius: 8px; padding: 12px 15px; background: #29352c; color: white; box-shadow: 0 8px 30px rgba(20,30,22,.2); font-size: 12px; animation: toast-in .18s ease-out; }
+.toast.error { background: #8f463e; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+[hidden] { display: none !important; }
+@media (max-width: 900px) {
+  .workspace { grid-template-columns: 205px minmax(0,1fr); }
+  .topbar { padding: 0 25px; }
+  .page { padding: 35px 25px 25px; }
+  .footer { padding-left: 25px; padding-right: 25px; }
+  .stat-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .person-meta { display: none; }
+}
+@media (max-width: 640px) {
+  .workspace { display: block; }
+  .sidebar { min-height: 0; padding: 13px 15px 10px; }
+  .brand { padding: 0 2px 12px; }
+  .brand-mark { width: 32px; height: 32px; border-radius: 10px 10px 10px 3px; font-size: 17px; }
+  .brand-copy strong { font-size: 15px; }
+  .brand-copy small { font-size: 8px; }
+  .workspace-label, .sidebar-foot { display: none; }
+  .nav-list { display: flex; gap: 5px; overflow-x: auto; }
+  .nav-item { min-height: 34px; padding: 0 10px; flex: 0 0 auto; font-size: 11px; }
+  .nav-item small { display: none; }
+  .nav-icon { font-size: 14px; width: 13px; }
+  .topbar { height: 48px; padding: 0 17px; }
+  .private-label { font-size: 9px; }
+  .page { padding: 28px 15px 22px; }
+  .page-heading { align-items: flex-start; margin-bottom: 21px; gap: 12px; }
+  h1 { font-size: 29px; }
+  .intro { max-width: 240px; line-height: 1.55; font-size: 11px; }
+  .page-heading > .button { min-height: 36px; padding: 0 10px; font-size: 10px; white-space: nowrap; }
+  .stat-grid { gap: 8px; margin-bottom: 16px; }
+  .stat-card { min-height: 91px; padding: 12px 13px; }
+  .stat-card strong { font-size: 25px; margin: 5px 0 2px; }
+  .stat-label, .stat-hint { font-size: 9px; }
+  .list-heading { padding: 16px 14px 12px; }
+  .list-heading h2 { font-size: 17px; }
+  .list-heading p { font-size: 9px; }
+  .archive-switch { font-size: 9px; gap: 5px; white-space: nowrap; }
+  .toolbar { padding: 0 13px 12px; }
+  .search-box { height: 36px; }
+  .search-box kbd { display: none; }
+  .button.light { min-height: 36px; padding: 0 10px; }
+  .person-row { padding: 13px; gap: 9px; }
+  .person-avatar { width: 34px; height: 34px; flex-basis: 34px; border-radius: 10px; font-size: 14px; }
+  .person-name { font-size: 11px; }
+  .person-note { max-width: 50vw; font-size: 9px; }
+  .row-button { min-height: 29px; padding: 0 8px; font-size: 9px; }
+  .tag { min-height: 17px; font-size: 8px; }
+  .footer { padding: 14px 16px 17px; font-size: 8px; }
+  .dialog-card { padding: 20px 17px; }
+  .dialog-head h2 { font-size: 21px; }
+  .toast-region { right: 12px; bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}\`;
+
+export const ADMIN_JS = String.raw\`(() => {
+  "use strict";
+
+  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, timer: null };
+  const $ = (selector) => document.querySelector(selector);
+  const list = $("#people-list");
+  const empty = $("#empty-state");
+  const createDialog = $("#create-dialog");
+  const detailDialog = $("#detail-dialog");
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function toast(message, isError) {
+    const node = element("div", isError ? "toast error" : "toast", message);
+    $("#toast-region").append(node);
+    window.setTimeout(() => node.remove(), 3200);
+  }
+
+  function friendlyError(code) {
+    const messages = {
+      cloudflare_access_required: "请先通过 Cloudflare Access 管理员验证。",
+      admin_access_not_configured: "管理员访问尚未配置完整。",
+      database_unavailable: "数据库暂时不可用，请稍后重试。",
+      database_write_failed: "保存失败，数据没有完成写入。",
+      write_rate_limit_exceeded: "操作过于频繁，请稍后再试。",
+      cross_origin_request_blocked: "请求来源校验失败，请刷新页面后重试。",
+      person_is_already_archived: "该档案已经归档。",
+      person_is_not_archived: "该档案当前并未归档。",
+      not_found: "档案不存在，可能已被移除。",
+    };
+    return messages[code] || "操作未完成（" + (code || "unknown_error") + "）。";
+  }
+
+  async function api(path, options) {
+    const settings = Object.assign({ method: "GET", credentials: "same-origin", headers: {} }, options || {});
+    if (settings.body !== undefined) {
+      settings.headers["Content-Type"] = "application/json";
+      settings.body = JSON.stringify(settings.body);
+    }
+    const response = await fetch(path, settings);
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.ok === false) {
+      const error = new Error(friendlyError(payload.error));
+      error.status = response.status;
+      error.code = payload.error;
+      throw error;
+    }
+    return payload;
+  }
+
+  function formatDate(value) {
+    if (!value) return "暂无记录";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "时间未知";
+    return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "short", day: "numeric" }).format(date);
+  }
+
+  function updateStats() {
+    const active = state.people.filter((person) => !person.archivedAt);
+    $("#stat-people").textContent = String(active.length);
+    $("#stat-profiles").textContent = String(active.reduce((sum, person) => sum + Number(person.profileCount || 0), 0));
+    $("#stat-evidence").textContent = String(active.reduce((sum, person) => sum + Number(person.evidenceCount || 0), 0));
+    $("#stat-pending").textContent = String(active.reduce((sum, person) => sum + Number(person.unreviewedEvidenceCount || 0), 0));
+  }
+
+  function renderPeople() {
+    list.replaceChildren();
+    $("#list-caption").textContent = state.loading ? "正在读取档案…" : "共 " + state.people.length + " 条记录";
+    list.setAttribute("aria-busy", state.loading ? "true" : "false");
+    updateStats();
+
+    if (state.loading) {
+      list.append(element("div", "empty-state", "正在载入…"));
+      empty.hidden = true;
+      return;
+    }
+    if (!state.people.length) {
+      empty.hidden = false;
+      $("#empty-title").textContent = state.query ? "没有找到匹配的档案" : (state.includeArchived ? "没有归档记录" : "还没有人物档案");
+      $("#empty-copy").textContent = state.query ? "试试其他姓名或备注关键词。" : (state.includeArchived ? "当前没有已归档的人物。" : "新建一个档案，开始整理这个人的资料与证据。");
+      $("#empty-create-button").hidden = !!state.query || state.includeArchived;
+      list.hidden = true;
+      return;
+    }
+    empty.hidden = true;
+    list.hidden = false;
+
+    state.people.forEach((person) => {
+      const archived = !!person.archivedAt;
+      const row = element("article", archived ? "person-row archived" : "person-row");
+      const initial = Array.from(person.displayName || "?")[0] || "?";
+      row.append(element("div", "person-avatar", initial));
+
+      const main = element("button", "person-main");
+      main.type = "button";
+      main.setAttribute("aria-label", "查看 " + person.displayName + " 的档案");
+      const nameLine = element("div", "person-name-line");
+      nameLine.append(element("span", "person-name", person.displayName));
+      if (archived) nameLine.append(element("span", "tag archived", "已归档"));
+      main.append(nameLine);
+      main.append(element("div", "person-note", person.notes || "暂无备注 · 最近更新 " + formatDate(person.updatedAt)));
+      main.addEventListener("click", () => openPerson(person.id));
+      row.append(main);
+
+      const meta = element("div", "person-meta");
+      meta.append(element("span", "", "人格档案 "));
+      meta.append(element("b", "", person.profileCount || 0));
+      meta.append(element("span", "", "证据 "));
+      meta.append(element("b", "", person.evidenceCount || 0));
+      if (Number(person.unreviewedEvidenceCount || 0) > 0) {
+        meta.append(element("span", "tag", "待核验 " + person.unreviewedEvidenceCount));
+      }
+      row.append(meta);
+
+      const actions = element("div", "person-actions");
+      if (archived) {
+        const restore = element("button", "row-button", "恢复");
+        restore.type = "button";
+        restore.addEventListener("click", () => restorePerson(person.id));
+        actions.append(restore);
+      } else {
+        const detail = element("button", "row-button", "查看");
+        detail.type = "button";
+        detail.addEventListener("click", () => openPerson(person.id));
+        actions.append(detail);
+      }
+      row.append(actions);
+      list.append(row);
+    });
+  }
+
+  async function loadPeople() {
+    state.loading = true;
+    renderPeople();
+    const params = new URLSearchParams();
+    if (state.query) params.set("q", state.query);
+    if (state.includeArchived) params.set("includeArchived", "1");
+    try {
+      const result = await api("/api/admin/people?" + params.toString());
+      state.people = result.people || [];
+      state.loading = false;
+      renderPeople();
+    } catch (error) {
+      state.loading = false;
+      renderPeople();
+      toast(error.message, true);
+    }
+  }
+
+  function openCreate() {
+    $("#create-form").reset();
+    createDialog.showModal();
+    $("#create-name").focus();
+  }
+
+  async function createPerson(event) {
+    event.preventDefault();
+    const submit = $("#create-submit");
+    const displayName = $("#create-name").value.trim();
+    const notes = $("#create-notes").value.trim();
+    if (!displayName) {
+      $("#create-name").focus();
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "正在创建…";
+    try {
+      const result = await api("/api/admin/people", { method: "POST", body: { displayName, notes } });
+      createDialog.close();
+      toast("人物档案已创建。");
+      state.query = "";
+      $("#search-input").value = "";
+      state.includeArchived = false;
+      $("#show-archived").checked = false;
+      await loadPeople();
+      if (result.person && result.person.id) openPerson(result.person.id);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "创建档案";
+    }
+  }
+
+  function setMetric(container, number, label) {
+    const metric = element("div", "metric");
+    metric.append(element("strong", "", number));
+    metric.append(element("span", "", label));
+    container.append(metric);
+  }
+
+  async function openPerson(id) {
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(id));
+      state.activePerson = result.person;
+      $("#detail-title").textContent = result.person.displayName || "人物档案";
+      $("#detail-id").textContent = result.person.id;
+      $("#detail-name").value = result.person.displayName || "";
+      $("#detail-notes").value = result.person.notes || "";
+
+      const metrics = $("#detail-metrics");
+      metrics.replaceChildren();
+      setMetric(metrics, result.evidenceSummary.total, "证据条目");
+      setMetric(metrics, result.evidenceSummary.unreviewed, "待核验");
+      setMetric(metrics, result.profiles.length, "人格档案");
+
+      const profileList = $("#profile-list");
+      profileList.replaceChildren();
+      $("#profile-count").textContent = result.profiles.length + " 条";
+      if (!result.profiles.length) {
+        profileList.append(element("p", "profile-empty", "暂未建立人格档案。"));
+      } else {
+        result.profiles.forEach((profile) => {
+          const item = element("div", "profile-item");
+          item.append(element("strong", "", profile.title || "未命名人格档案"));
+          item.append(element("span", "", "更新于 " + formatDate(profile.updatedAt)));
+          profileList.append(item);
+        });
+      }
+
+      const archived = !!result.person.archivedAt;
+      $("#archive-button").hidden = archived;
+      $("#archive-button").textContent = "归档人物";
+      $("#save-button").hidden = archived;
+      detailDialog.showModal();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  async function savePerson(event) {
+    event.preventDefault();
+    if (!state.activePerson) return;
+    const save = $("#save-button");
+    save.disabled = true;
+    save.textContent = "正在保存…";
+    try {
+      await api("/api/admin/people/" + encodeURIComponent(state.activePerson.id), {
+        method: "PATCH",
+        body: { displayName: $("#detail-name").value.trim(), notes: $("#detail-notes").value.trim() },
+      });
+      detailDialog.close();
+      toast("档案信息已保存。");
+      await loadPeople();
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      save.disabled = false;
+      save.textContent = "保存修改";
+    }
+  }
+
+  async function archivePerson() {
+    if (!state.activePerson) return;
+    if (!window.confirm("归档后，这个人物会从默认列表中隐藏，但证据与人格历史不会删除。继续归档吗？")) return;
+    const button = $("#archive-button");
+    button.disabled = true;
+    try {
+      await api("/api/admin/people/" + encodeURIComponent(state.activePerson.id) + "/archive", { method: "POST" });
+      detailDialog.close();
+      toast("人物已归档；历史资料仍保留。");
+      await loadPeople();
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function restorePerson(id) {
+    try {
+      await api("/api/admin/people/" + encodeURIComponent(id) + "/restore", { method: "POST" });
+      toast("人物档案已恢复。");
+      await loadPeople();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  $("#create-button").addEventListener("click", openCreate);
+  $("#empty-create-button").addEventListener("click", openCreate);
+  $("#create-form").addEventListener("submit", createPerson);
+  $("#detail-form").addEventListener("submit", savePerson);
+  $("#archive-button").addEventListener("click", archivePerson);
+  $("#refresh-button").addEventListener("click", loadPeople);
+  $("#show-archived").addEventListener("change", (event) => {
+    state.includeArchived = event.target.checked;
+    loadPeople();
+  });
+  $("#search-input").addEventListener("input", (event) => {
+    state.query = event.target.value.trim();
+    window.clearTimeout(state.timer);
+    state.timer = window.setTimeout(loadPeople, 220);
+  });
+
+  document.querySelectorAll("[data-close]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const dialog = document.getElementById(button.dataset.close);
+      if (dialog && dialog.open) dialog.close();
+    });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+      event.preventDefault();
+      $("#search-input").focus();
+    }
+    if (event.key === "Escape") {
+      if (createDialog.open) createDialog.close();
+      if (detailDialog.open) detailDialog.close();
+    }
+  });
+
+  loadPeople();
+})();\`;
