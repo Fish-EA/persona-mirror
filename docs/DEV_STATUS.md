@@ -172,6 +172,7 @@
 - Tigris 官方 S3 API 支持 ListObjectsV2（含 prefix / pagination）与 ListObjectVersions；但当前仓库代码尚未实现按人物前缀列举、版本列举或快照清理。
 - Tigris Soft Delete 是 Bucket 级设置；若启用，普通 DELETE 后对象可恢复 7–90 天（首次启用默认 7 天），并继续占用存储。永久清除需按版本 ID + `X-Tigris-Soft-Delete: true` 单独 purge；快照中的旧对象不会被 live DELETE 清除。Object Lock / Legal Hold 也可能阻止删除。当前 Bucket 实际配置未知。
 - 目前采集室显示的原始文件 `deleted` 只代表当前代码收到 Tigris DELETE 成功/404；不能据此宣称 Soft Delete 副本、历史版本或 snapshots 已永久清除。
+- 补充：Tigris Snapshot Bucket 上，不带 versionId 的普通 DELETE 会创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 与所有快照中移除该版本。若 Soft Delete 同时开启，还需永久 purge 软删除版本。当前 Bucket 类型/配置未核实。
 - D1 Time Travel 官方保留期为 Workers Free 7 天 / Paid 30 天；当前账户计划未知。恢复旧时间点是原地覆盖数据库的破坏性操作，可能复活擦除前资料。
 - Worker Logs 已持久化、10% 采样、query-string redaction 开启。Cloudflare 官方文档称最长保留 7 天；Invocation Logs 包含 URL/path/headers、不含请求 body，query-string redaction 不会清除 path。当前 Worker 源码无 console.* 自定义日志，但平台 Invocation Logs 仍存在。
 - 发现参与者设备数据不在云端：问卷答案存在 localStorage、生成结果存在 sessionStorage、声音 Blob 存在 IndexedDB；ATiLink 还会在其本地安装目录保存导出的声音 ZIP。生成答卷也会发送给用户选定的 AI 服务商。项目不能把删除 D1/Tigris 宣称为删除这些外部副本。
