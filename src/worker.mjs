@@ -54,7 +54,7 @@ async function consumeWriteLimit(DB, adminId) {
 
 async function readJsonBody(request, maxBytes = 8192) {
   const contentType = request.headers.get("content-type") || "";
-  if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(contentType)) {
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
     return { ok: false, status: 415, error: "application_json_required" };
   }
 
@@ -366,12 +366,12 @@ async function handleAdmin(request, env, ctx, url) {
     return handlePeopleCollection(request, env, admin, url);
   }
 
-  const archiveMatch = path.match(/^\\/api\\/admin\\/people\\/([^/]+)\\/(archive|restore)$/);
+  const archiveMatch = path.match(/^\/api\/admin\/people\/([^/]+)\/(archive|restore)$/);
   if (archiveMatch) {
     return handlePersonArchive(request, env, admin, url, archiveMatch[1], archiveMatch[2]);
   }
 
-  const personMatch = path.match(/^\\/api\\/admin\\/people\\/([^/]+)$/);
+  const personMatch = path.match(/^\/api\/admin\/people\/([^/]+)$/);
   if (personMatch) {
     return handlePerson(request, env, admin, url, personMatch[1]);
   }
