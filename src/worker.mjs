@@ -81,10 +81,13 @@ async function readJsonBody(request, maxBytes = 8192) {
 }
 
 function isSameOriginMutation(request, url) {
+  // Mutating browser requests must carry an exact Origin match. Treat a
+  // missing Origin as untrusted rather than silently allowing a CSRF fallback.
   const origin = request.headers.get("origin");
+  if (!origin || origin !== url.origin) return false;
+
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (origin && origin !== url.origin) return false;
-  if (fetchSite === "cross-site") return false;
+  if (fetchSite && fetchSite !== "same-origin") return false;
   return true;
 }
 
