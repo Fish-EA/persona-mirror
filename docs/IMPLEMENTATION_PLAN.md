@@ -38,23 +38,25 @@
 - 证据只读面板支持来源类型、发言人、片段预览、发生时间、核验状态和修订次数；支持关键词、核验状态筛选和游标分页。
 - 证据列表每页默认 50 条，最大 100 条；只返回截断后的 excerpt 预览，不返回完整上下文或 provenance JSON。
 - 查询排除已删除证据；分页使用 created_at + id 作为稳定的降序游标。
-- 证据 UI 当前只读，不允许直接覆盖原始证据或修订快照。
-- 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果。
-- 管理 API 支持档案 CRUD（软归档/恢复）及按人物读取证据列表；编辑/归档/恢复写入 append-only audit_log。
-- 档案编辑只允许修改显示名称与备注；证据原始内容与历史 revision 不可变。
-- 最新 CI：commit 0ec5d9c819fbd37292742fc3e6e110c229538f15，52 项测试全部通过，独立 HTML 构建通过。
-- 当前 Cloudflare 生效 Worker Version ID：c6358876-6700-4489-9bc6-a73ff744b79f；Deployment ID：e0b6a569-ef21-47c5-9517-f59a391e4f77，流量比例 100%。
+- 点击证据可打开只读详情窗口，查看完整 excerpt、上下文、provenance 来源信息，以及最近最多 50 条历史 revision 快照。
+- 详情 API 使用人物 ID + 证据 ID 双重过滤，避免跨人物读取；已删除证据不返回。
+- 证据 UI 当前只读，不允许直接覆盖原始证据或历史快照。
+- 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果；证据搜索框 Enter 不会触发人物资料表单提交。
+- 管理 API 支持档案 CRUD（软归档/恢复）、按人物读取证据列表与证据详情/修订历史；档案编辑/归档/恢复写入 append-only audit_log。
+- 最新 CI：commit cc7b5e4167ddd672c489b8466a391e010c0787c2，53 项测试全部通过，独立 HTML 构建通过。
+- 当前 Cloudflare 生效 Worker Version ID：33c63e56-4199-4275-99b0-4d27238d7ace；Deployment ID：bc54447a-a6a0-44c0-b77e-6d962fc35ddb，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
 
 ### 真实验收边界与下一步
 
-- 已在真实 D1 上只读验证迁移记录、核心表结构，以及人物/人格/证据查询，包括证据状态筛选和游标分页 SQL。
+- 已在真实 D1 上只读验证迁移记录、核心表结构，以及人物/人格/证据查询，包括证据列表筛选/分页、证据详情和 revision 查询。
+- 详情与 revision 查询使用不存在的探测 ID，均为零行写入；没有访问任何个人证据内容。
 - 当前真实 D1 中 people、profiles、evidence、audit_log、admin_users 计数均为 0；本轮没有写入或修改真实数据。
 - 真实 D1 CRUD/审计端到端、浏览器 UI 和 Access 登录流程尚未完成；没有公开入口是因为 workers.dev、Preview、Routes、Custom Domain 和 DNS 均保持关闭。
 - 如需浏览器联调，先获得明确授权，再使用受 Access Owner-only 策略保护的入口；不为测试擅自开启 workers.dev、Preview 或 DNS。
-- 下一步：为证据增加只读详情和历史 revision 查看，明确区分原始片段、上下文、来源证明与人工校正快照。
-- 再后续实现追加式人工校正：每次修改必须创建新的 evidence_revision、更新 current_revision_number 和核验状态，并写入审计日志；禁止原地覆盖历史快照。
+- 下一步：实现追加式人工校正与核验状态工作流。每次校正必须创建新的 evidence_revision，更新 evidence_items.current_revision_number 与 verification_state，并写入审计日志；禁止原地修改旧 snapshot。
+- 在开放人工校正之前，先明确每种 source_type 的字段校验、原始文本保留、修改理由必填、核验状态流转以及 rejected 的恢复规则。
 - 之后扩展文件导入/OCR、去重、发言人映射、语言指纹、人格版本比较与发布功能。
 
 ## AI 岗位调度
