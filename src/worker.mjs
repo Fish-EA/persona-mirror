@@ -366,14 +366,15 @@ async function handleAdmin(request, env, ctx, url) {
     return handlePeopleCollection(request, env, admin, url);
   }
 
-  const archiveMatch = path.match(/^\/api\/admin\/people\/([^/]+)\/(archive|restore)$/);
-  if (archiveMatch) {
-    return handlePersonArchive(request, env, admin, url, archiveMatch[1], archiveMatch[2]);
+  const segments = path.split("/");
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && ["archive", "restore"].includes(segments[5])) {
+    return handlePersonArchive(request, env, admin, url, segments[4], segments[5]);
   }
 
-  const personMatch = path.match(/^\/api\/admin\/people\/([^/]+)$/);
-  if (personMatch) {
-    return handlePerson(request, env, admin, url, personMatch[1]);
+  if (segments.length === 5 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4]) {
+    return handlePerson(request, env, admin, url, segments[4]);
   }
 
   return notFound();
