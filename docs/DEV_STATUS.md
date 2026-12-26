@@ -20,14 +20,16 @@
 - 当前 Worker 版本已包含 Cloudflare Access 管理员身份校验和基础档案 API；部署版本 ID：3190c809-7cf5-46b4-bd9b-4b78dbe78d9f。
 - 上传仅替换 Worker 模块代码；已复核原 D1 绑定与 6 个 Tigris Secret 绑定仍存在。
 - Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由，没有开放公网入口。
-- ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST 尚未设置，所以管理 API 目前仍返回关闭状态。
+- 最近一次 Secret 更新已生成并部署新的 Worker 版本，D1 与 Tigris 绑定保持存在。
+- ADMIN_OWNER_EMAIL 与 ADMIN_EMAIL_ALLOWLIST 已作为 Worker Secrets 配置；两者仅包含用户指定的唯一 Owner 邮箱，密钥值不写入仓库文档。
+- Cloudflare Access 应用 / 身份策略尚未激活；workers.dev 和 Preview 入口保持关闭，因此当前尚无可供登录的访问地址，管理 API 不能从公网使用。
 
 ## 管理员身份验证
 
 - Worker 管理 API 使用 Cloudflare Access 提供的运行时身份（ctx.access.getIdentity()），不信任客户端自行提交的邮箱或未验证 JWT。
 - 应用层要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
 - 仅配置的 Owner 可以在首次登录时建立首个管理员记录；其他邮箱不能自行提升权限。
-- 未配置 Owner 和邮箱白名单时，管理 API 默认关闭。
+- 未配置 Owner 和邮箱白名单时，管理 API 默认关闭；目前邮箱白名单已写入，但必须再由 Cloudflare Access 提供可信身份。
 - 当前实现是身份验证第一层；独立应用密码 / 二次验证尚未实现，因此不代表可以开放正式公网服务。
 - 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员小时写入限额和审计记录。
 - 当前先提供 /api/admin/me 与基础档案列表/创建 API；朋友分享、AI 生成和对象存储操作路由仍未开放。
