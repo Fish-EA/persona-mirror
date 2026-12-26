@@ -581,6 +581,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(script, /\/api\/admin\/people/);
   assert.match(script, /\/evidence\?/);
   assert.match(script, /loadEvidence/);
+  assert.match(script, /evidence-search.*addEventListener/);
+  assert.match(script, /event\.preventDefault\(\)/);
   assert.match(script, /listRequestId/);
   assert.match(script, /Ignore stale responses/);
   assert.match(script, /textContent/);
