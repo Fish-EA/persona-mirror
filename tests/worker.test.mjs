@@ -123,7 +123,7 @@ function makeDb() {
             if (row) { row.archived_at = params[0]; row.updated_at = params[1]; }
           } else if (sql.startsWith("INSERT INTO audit_log")) {
             const parameterizedAction = sql.includes("VALUES (?, ?, ?, 'person'");
-            const actionMatch = sql.match(/VALUES \\(\\?, \\?, '([^']+)'/);
+            const actionMatch = sql.match(/VALUES \(\?, \?, '([^']+)'/);
             state.audits.push({
               id: params[0],
               actor_id: params[1],
