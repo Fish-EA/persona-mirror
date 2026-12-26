@@ -5,6 +5,7 @@ import { createImportObjectKey, validateImportManifestRequest } from "./ingestio
 import { getStorageConfiguration } from "./storage/provider.mjs";
 import { uploadAndVerifyObject, deleteStoredObject } from "./storage/object-operations.mjs";
 import { computeImportRetryDelayMs, createImportLeaseExpiry, isValidImportLeaseToken, IMPORT_RECOVERY_BATCH_SIZE } from "./ingestion/jobs.mjs";
+import { extractImportJob, persistImportJobEvidence, recordImportProcessingFailure } from "./ingestion/processor.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -1684,7 +1685,20 @@ export default {
     const now = Number.isFinite(scheduledAt)
       ? new Date(scheduledAt).toISOString()
       : new Date().toISOString();
+
     await recoverExpiredImportJobs(env.DB, now);
+
+    // Handle at most one ready text import per scheduled invocation. Every
+    // write is guarded by the claim lease; a lost lease cannot commit evidence.
+    const claimed = await claimNextImportJob(env.DB, null, now);
+    if (!claimed) return;
+
+    try {
+      const extracted = await extractImportJob(env, claimed);
+      await persistImportJobEvidence(env.DB, claimed, extracted, new Date().toISOString());
+    } catch (error) {
+      await recordImportProcessingFailure(env.DB, claimed, error, new Date().toISOString());
+    }
   },
 
   async fetch(request, env, ctx) {
