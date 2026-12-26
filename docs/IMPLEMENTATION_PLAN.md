@@ -17,6 +17,7 @@
 - 目标平台：Cloudflare Workers + D1；文件对象存储使用 Tigris。
 - 数据：D1 保存档案元数据、答卷、权限、任务及版本；Tigris 私有 Bucket 保存原始上传文件。
 - 管理员身份第一层：Cloudflare Access 提供登录身份，Worker 只信任 ctx.access.getIdentity() 返回的身份。
+- Cloudflare Access 的 Worker 级应用和 Owner-only 策略已配置；正式浏览器登录仍待绑定域名后端到端验收。
 - 应用层再使用 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST 做精确邮箱匹配；首个 Owner 由指定邮箱初始化，其他人不能自动成为管理员。
 - 未配置 Owner 和邮箱白名单时，所有管理 API 默认关闭。
 - 独立应用密码 / 二次验证仍是待完成事项；完成前不得开放正式公网入口。
@@ -50,6 +51,7 @@
 - 所有提交仅发生在用户 Fork 的 feature/cloud-foundation 分支。
 - 不向上游仓库提交，不自动创建 Pull Request。
 - 开发环境与生产环境分离。
-- 未确认正式域名之前，不添加 DNS 记录或 Worker 路由。
+- 计划正式访问域名：fishe.qzz.io。当前 qzz.io 不在本 Cloudflare 账户的 Zones 中，暂不添加 DNS 记录或 Worker 路由。
+- 将来绑定前，先确认 qzz.io 的 DNS 管理位置与现有记录；Cloudflare Workers Custom Domain 要求对应域名位于活动 Cloudflare Zone，且目标主机名不能已有冲突 CNAME。若需切换 Zone/Nameservers，先导出现有 DNS 记录并取得用户明确确认。
 - 未确认 R2 启用/计费状态之前，不开通 R2。
 - workers.dev 和 Preview 子域名保持关闭，直到管理员身份、安全与成本控制验收完成。
