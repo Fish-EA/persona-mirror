@@ -44,6 +44,26 @@ function makeDb() {
           if (sql.includes("SELECT id, email, role, auth_provider, is_active FROM admin_users")) {
             return state.admins.find((row) => row.email.toLowerCase() === String(params[0]).toLowerCase()) || null;
           }
+          if (sql.includes("FROM evidence_items e WHERE e.person_id = ? AND e.id = ?")) {
+            const row = state.evidence.find((item) =>
+              item.person_id === params[0] && item.id === params[1] && !item.deleted_at
+            );
+            if (!row) return null;
+            return {
+              id: row.id,
+              personId: row.person_id,
+              sourceType: row.source_type,
+              speaker: row.speaker,
+              excerpt: row.excerpt,
+              contextText: row.context_text,
+              occurredAt: row.occurred_at || null,
+              verificationState: row.verification_state,
+              currentRevisionNumber: row.current_revision_number || 1,
+              provenanceJson: row.provenance_json || "{}",
+              createdAt: row.created_at,
+              updatedAt: row.updated_at,
+            };
+          }
           if (sql.includes("INSERT INTO api_rate_limits")) {
             state.rateCount += 1;
             return { request_count: state.rateCount };
@@ -64,6 +84,22 @@ function makeDb() {
               rows = rows.filter((row) => (row.display_name + " " + row.notes).toLowerCase().includes(needle));
             }
             return { results: rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(asPerson).slice(0, 100) };
+          }
+          if (sql.includes("FROM evidence_revisions er")) {
+            return {
+              results: state.evidenceRevisions
+                .filter((revision) => revision.evidence_id === params[0])
+                .sort((a, b) => b.revision_number - a.revision_number)
+                .slice(0, 50)
+                .map((revision) => ({
+                  id: revision.id,
+                  revisionNumber: revision.revision_number,
+                  snapshotJson: revision.snapshot_json,
+                  changeReason: revision.change_reason || "",
+                  createdAt: revision.created_at,
+                  createdByEmail: revision.created_by_email || null,
+                })),
+            };
           }
           if (sql.includes("FROM persona_profiles")) {
             return {
