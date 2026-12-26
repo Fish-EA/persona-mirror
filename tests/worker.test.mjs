@@ -44,6 +44,13 @@ function makeDb() {
           if (sql.includes("SELECT id, email, role, auth_provider, is_active FROM admin_users")) {
             return state.admins.find((row) => row.email.toLowerCase() === String(params[0]).toLowerCase()) || null;
           }
+          if (sql.includes("SELECT COUNT(*) AS revisionCount, MAX(revision_number)")) {
+            const revisions = state.evidenceRevisions.filter((revision) => revision.evidence_id === params[0]);
+            return {
+              revisionCount: revisions.length,
+              maxRevisionNumber: revisions.length ? Math.max(...revisions.map((revision) => revision.revision_number)) : null,
+            };
+          }
           if (sql.includes("FROM evidence_items e WHERE e.person_id = ? AND e.id = ?")) {
             const row = state.evidence.find((item) =>
               item.person_id === params[0] && item.id === params[1] && !item.deleted_at
@@ -202,6 +209,55 @@ function makeDb() {
           } else if (sql.startsWith("UPDATE people SET archived_at = ?")) {
             const row = state.people.find((item) => item.id === params[2]);
             if (row) { row.archived_at = params[0]; row.updated_at = params[1]; }
+          } else if (sql.startsWith("UPDATE evidence_items SET speaker")) {
+            const row = state.evidence.find((item) =>
+              item.id === params[7] && item.person_id === params[8] && !item.deleted_at &&
+              (item.current_revision_number || 1) === params[9]
+            );
+            const person = state.people.find((item) => item.id === params[10]);
+            if (row && person && !person.archived_at) {
+              row.speaker = params[0];
+              row.excerpt = params[1];
+              row.context_text = params[2];
+              row.occurred_at = params[3];
+              row.verification_state = params[4];
+              row.current_revision_number = params[5];
+              row.updated_at = params[6];
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          } else if (sql.startsWith("INSERT INTO evidence_revisions")) {
+            const evidenceId = params[1];
+            const expectedRevision = sql.includes("SELECT ?, ?, 1,")
+              ? params[5]
+              : params[8];
+            const expectedUpdatedAt = sql.includes("SELECT ?, ?, 1,")
+              ? params[6]
+              : params[9];
+            const evidence = state.evidence.find((item) =>
+              item.id === evidenceId &&
+              (item.current_revision_number || 1) === expectedRevision &&
+              item.updated_at === expectedUpdatedAt
+            );
+            if (evidence) {
+              state.evidenceRevisions.push(sql.includes("SELECT ?, ?, 1,")
+                ? {
+                    id: params[0], evidence_id: params[1], revision_number: 1,
+                    snapshot_json: params[2], change_reason: "原始导入快照（系统补录）",
+                    created_by: null, created_at: params[3],
+                  }
+                : {
+                    id: params[0], evidence_id: params[1], revision_number: params[2],
+                    snapshot_json: params[3], change_reason: params[4],
+                    created_by: params[5], created_at: params[6],
+                  });
+            }
+          } else if (sql.startsWith("INSERT INTO audit_log") && sql.includes("SELECT ?, ?, ?, 'evidence_item'")) {
+            state.audits.push({
+              id: params[0], actor_id: params[1], action: params[2],
+              target_type: "evidence_item", target_id: params[3],
+              details_json: params[4], created_at: params[5],
+            });
           } else if (sql.startsWith("INSERT INTO audit_log")) {
             const parameterizedAction = sql.includes("VALUES (?, ?, ?, 'person'");
             const actionMatch = sql.match(/VALUES \(\?, \?, '([^']+)'/);
