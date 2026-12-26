@@ -1233,6 +1233,12 @@ async function handlePersonImportJobAction(request, env, admin, url, personId, j
         "SELECT attempts FROM ingestion_jobs WHERE id = ? AND person_id = ? AND job_type = 'import' AND status = 'failed' LIMIT 1",
       ).bind(jobId, personId).first();
       if (!prior) return json({ ok: false, error: "import_job_not_retryable" }, 409);
+      const activeFiles = await env.DB.prepare(
+        "SELECT COUNT(*) AS activeFileCount FROM ingestion_file_manifest WHERE job_id = ? AND deleted_at IS NULL AND deletion_status = 'active'",
+      ).bind(jobId).first();
+      if (Number(activeFiles?.activeFileCount || 0) < 1) {
+        return json({ ok: false, error: "import_job_has_no_active_files" }, 409);
+      }
       const previousAttempts = Number(prior.attempts) || 0;
       const batch = await env.DB.batch([
         env.DB.prepare([
@@ -1419,7 +1425,7 @@ async function handlePersonImportFileDelete(request, env, admin, url, personId, 
       "SELECT f.id, f.job_id AS jobId, f.object_key AS objectKey,",
       "f.storage_object_id AS storageObjectId, f.upload_status AS uploadStatus,",
       "f.deletion_status AS deletionStatus, f.delete_attempts AS deleteAttempts,",
-      "f.deleted_at AS deletedAt, j.status AS jobStatus",
+      "f.delete_available_at AS deleteAvailableAt, f.deleted_at AS deletedAt, j.status AS jobStatus",
       "FROM ingestion_file_manifest f",
       "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
       "JOIN ingestion_jobs j ON j.id = f.job_id AND j.person_id = f.person_id",
