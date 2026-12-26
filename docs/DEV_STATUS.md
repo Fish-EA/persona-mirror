@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库未写入；main 未修改；没有创建 PR 或合并。
-- 最近一次完整 CI：commit 6e5f36dc99b3a01c52080bda4533a6dae572b7ea，46 项测试全部通过，独立 HTML 构建通过。
+- 最近一次完整 CI：commit cb0375ef638762aaaf6279abf20fd296967405a6，49 项测试全部通过，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已经应用的迁移不修改，后续追加新迁移。
 
 ## Cloudflare 开发资源
@@ -44,6 +44,14 @@
 - 编辑、归档和恢复均写入 append-only audit_log；列表与详情不返回原始上传文件内容。
 - 本轮没有新增或修改 D1 迁移；CI 的模拟 D1 测试通过，但扩展 API 尚未在真实 D1 上端到端验收。
 - 「采集室」前端页面尚未实现；后续需先确定它如何在同一 Worker 的 Access 保护下提供静态资源，再开始接入前端。
+
+- 管理界面支持移动端布局、档案列表/搜索、新建、查看详情、编辑、软归档和恢复；证据与人格版本只显示汇总/基本信息，不在本轮开放编辑。
+- 管理页面使用严格同源 CSP（script-src/style-src/connect-src 'self'）、no-store、noindex；不加载第三方脚本，不使用用户数据拼接 innerHTML。
+- UI 页面路由与 CSS/JS 静态资源都经过管理员身份校验；没有启用 workers.dev、Preview、域名路由或 DNS。
+- CI 增加管理页面认证、资源类型、CSP 和避免 innerHTML 的检查；49 项测试通过，独立 HTML 构建通过。
+- 以上仍是仓库代码与模拟 D1 环境的验证；当前 Cloudflare 生效 Worker 还未包含本轮管理页面和 API 扩展。
+- 尚未完成真实 D1 查询/写入、浏览器端交互与 Access 登录端到端验收。
+
 - 朋友分享、AI 生成和对象存储操作路由仍未开放。
 - Worker 级 Access 规则会保护此 Worker 后续关联的路由、Custom Domain 和 workers.dev 地址；将来绑定 fishe.qzz.io 时无需为该 Worker 再创建一套重复的 Worker 级保护规则。
 
