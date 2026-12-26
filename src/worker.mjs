@@ -1,5 +1,6 @@
 import { authenticateAdmin } from "./auth/cloudflare-access.mjs";
 import { getStorageStatus } from "./storage/provider.mjs";
+import { ADMIN_HTML, ADMIN_CSS, ADMIN_JS } from "./admin/assets.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -349,6 +350,54 @@ async function handlePersonArchive(request, env, admin, url, personId, action) {
   }
 }
 
+const ADMIN_PAGE_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
+
+function serveAdminAsset(body, contentType) {
+  const headers = new Headers(ADMIN_PAGE_HEADERS);
+  headers.set("Content-Type", contentType);
+  return new Response(body, { status: 200, headers });
+}
+
+async function handleAdminPage(request, env, ctx, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, HEAD" });
+  }
+
+  // The page and every same-origin asset are checked independently. Worker-level
+  // Cloudflare Access remains the outer gate; this is the application-level gate.
+  const auth = await authenticateAdmin(ctx, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+
+  let body;
+  let contentType;
+  if (url.pathname === "/admin" || url.pathname === "/admin/") {
+    body = ADMIN_HTML;
+    contentType = "text/html; charset=utf-8";
+  } else if (url.pathname === "/admin/styles.css") {
+    body = ADMIN_CSS;
+    contentType = "text/css; charset=utf-8";
+  } else if (url.pathname === "/admin/app.js") {
+    body = ADMIN_JS;
+    contentType = "text/javascript; charset=utf-8";
+  } else {
+    return notFound();
+  }
+
+  const response = serveAdminAsset(body, contentType);
+  if (request.method === "HEAD") {
+    return new Response(null, { status: response.status, headers: response.headers });
+  }
+  return response;
+}
+
 async function handleAdmin(request, env, ctx, url) {
   // Cloudflare Access authentication and an application-level exact email
   // allowlist are both required. No management route is available by default.
@@ -383,6 +432,10 @@ async function handleAdmin(request, env, ctx, url) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/admin" || url.pathname === "/admin/" || url.pathname.startsWith("/admin/")) {
+      return handleAdminPage(request, env, ctx, url);
+    }
 
     if (url.pathname === "/healthz" && request.method === "GET") {
       try {
