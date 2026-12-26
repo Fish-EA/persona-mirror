@@ -8,6 +8,7 @@ function makeDb() {
     people: [],
     profiles: [],
     evidence: [],
+    evidenceRevisions: [],
     audits: [],
     writes: 0,
     rateCount: 0,
@@ -75,6 +76,50 @@ function makeDb() {
                   createdAt: row.created_at,
                   updatedAt: row.updated_at,
                 })),
+            };
+          }
+          if (sql.includes("FROM evidence_items e WHERE e.person_id = ?")) {
+            let index = 1;
+            const stateFilter = sql.includes("e.verification_state = ?");
+            const searchFilter = sql.includes("instr(lower(e.speaker");
+            const cursorFilter = sql.includes("e.created_at < ?");
+            const verificationState = stateFilter ? params[index++] : null;
+            const search = searchFilter ? String(params[index++]).toLowerCase() : "";
+            const cursorCreatedAt = cursorFilter ? params[index++] : null;
+            if (cursorFilter) index += 2;
+            const limit = Number(params[index]);
+            let rows = state.evidence.filter((row) =>
+              row.person_id === params[0] && !row.deleted_at
+            );
+            if (verificationState) {
+              rows = rows.filter((row) => row.verification_state === verificationState);
+            }
+            if (search) {
+              rows = rows.filter((row) =>
+                (String(row.speaker || "") + " " + String(row.excerpt || "") + " " + String(row.context_text || "")).toLowerCase().includes(search)
+              );
+            }
+            if (cursorFilter) {
+              const cursorId = params[index - 1];
+              rows = rows.filter((row) =>
+                row.created_at < cursorCreatedAt ||
+                (row.created_at === cursorCreatedAt && row.id < cursorId)
+              );
+            }
+            rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+            return {
+              results: rows.slice(0, limit).map((row) => ({
+                id: row.id,
+                sourceType: row.source_type,
+                speaker: row.speaker,
+                excerptPreview: String(row.excerpt || "").slice(0, 360),
+                occurredAt: row.occurred_at || null,
+                verificationState: row.verification_state,
+                currentRevisionNumber: row.current_revision_number || 1,
+                createdAt: row.created_at,
+                updatedAt: row.updated_at,
+                revisionCount: state.evidenceRevisions.filter((revision) => revision.evidence_id === row.id).length,
+              })),
             };
           }
           if (sql.includes("FROM evidence_items") && sql.includes("GROUP BY verification_state")) {
