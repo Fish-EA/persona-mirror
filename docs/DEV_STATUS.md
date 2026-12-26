@@ -6,29 +6,31 @@
 
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
-- 上游仓库未写入；main 未修改。
-- GitHub Actions 自动运行原有测试、AI 岗位路由测试、对象存储测试、Cloudflare Access 鉴权测试和独立 HTML 构建。
+- 上游仓库未写入；main 未修改；没有创建 PR 或合并。
+- GitHub Actions 最近一轮测试、独立 HTML 构建均通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已经应用的迁移不修改，后续追加新迁移。
 
 ## Cloudflare 开发资源
 
 - 账户：Fish。
 - D1：persona-mirror-dev，区域 WNAM。
-- 初始迁移：0001_cloud_foundation.sql，已执行并登记 SHA-256 checksum。
-- 新迁移：0002_admin_access.sql 已进入开发分支，尚未应用到 D1。
+- 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
+- 迁移 0002 已执行并核对，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api，绑定开发 D1。
-- 当前已部署版本仍是健康检查版本；本轮新增的 Access 管理 API 源码尚待 CI 通过后部署。
-- Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由。
-- 不得在 Cloudflare Access 身份策略和应用邮箱白名单设置完成前启用公网入口。
+- 当前 Worker 版本已包含 Cloudflare Access 管理员身份校验和基础档案 API；部署版本 ID：3190c809-7cf5-46b4-bd9b-4b78dbe78d9f。
+- 上传仅替换 Worker 模块代码；已复核原 D1 绑定与 6 个 Tigris Secret 绑定仍存在。
+- Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由，没有开放公网入口。
+- ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST 尚未设置，所以管理 API 目前仍返回关闭状态。
 
 ## 管理员身份验证
 
 - Worker 管理 API 使用 Cloudflare Access 提供的运行时身份（ctx.access.getIdentity()），不信任客户端自行提交的邮箱或未验证 JWT。
-- 应用层还要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
+- 应用层要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
 - 仅配置的 Owner 可以在首次登录时建立首个管理员记录；其他邮箱不能自行提升权限。
-- 未配置邮箱白名单时，管理 API 默认关闭。
+- 未配置 Owner 和邮箱白名单时，管理 API 默认关闭。
 - 当前实现是身份验证第一层；独立应用密码 / 二次验证尚未实现，因此不代表可以开放正式公网服务。
 - 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员小时写入限额和审计记录。
+- 当前先提供 /api/admin/me 与基础档案列表/创建 API；朋友分享、AI 生成和对象存储操作路由仍未开放。
 
 ## 对象存储
 
