@@ -4,6 +4,7 @@ import { ADMIN_HTML, ADMIN_CSS, ADMIN_JS } from "./admin/assets.mjs";
 import { createImportObjectKey, validateImportManifestRequest } from "./ingestion/manifest.mjs";
 import { getStorageConfiguration } from "./storage/provider.mjs";
 import { uploadAndVerifyObject, deleteStoredObject } from "./storage/object-operations.mjs";
+import { computeImportRetryDelayMs, createImportLeaseExpiry, isValidImportLeaseToken, IMPORT_RECOVERY_BATCH_SIZE } from "./ingestion/jobs.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -690,6 +691,8 @@ async function handlePersonImports(request, env, admin, url, personId) {
       const sql = [
         "SELECT j.id, j.status, j.attempts, j.max_attempts AS maxAttempts,",
         "j.error_code AS errorCode, j.created_at AS createdAt,",
+        "j.available_at AS availableAt, j.started_at AS startedAt,",
+        "j.lease_expires_at AS leaseExpiresAt, j.completed_at AS completedAt,",
         "j.updated_at AS updatedAt, COUNT(f.id) AS fileCount,",
         "SUM(CASE WHEN f.upload_status IN ('pending_upload','failed') THEN 1 ELSE 0 END) AS pendingUploadCount,",
         "COALESCE(SUM(f.size_bytes), 0) AS totalBytes",
@@ -859,6 +862,412 @@ async function handlePersonImports(request, env, admin, url, personId) {
   }
 }
 
+
+async function recoverExpiredImportJobs(DB, now = new Date().toISOString()) {
+  const expiredResult = await DB.prepare([
+    "SELECT id, person_id AS personId, attempts, max_attempts AS maxAttempts,",
+    "lease_token AS leaseToken",
+    "FROM ingestion_jobs",
+    "WHERE job_type = 'import' AND status = 'running'",
+    "AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL",
+    "AND lease_expires_at <= ?",
+    "ORDER BY lease_expires_at, id LIMIT ?",
+  ].join(" ")).bind(now, IMPORT_RECOVERY_BATCH_SIZE).all();
+
+  let recovered = 0;
+  for (const row of expiredResult.results || []) {
+    const attempts = Number(row.attempts) || 0;
+    const maxAttempts = Number(row.maxAttempts) || 1;
+    const retryable = attempts < maxAttempts;
+    const nextStatus = retryable ? "queued" : "failed";
+    const delayMs = retryable ? computeImportRetryDelayMs(Math.max(1, attempts)) : 0;
+    const availableAt = new Date(Date.parse(now) + delayMs).toISOString();
+    const errorCode = retryable ? "lease_expired" : "lease_expired_max_attempts";
+    const eventType = retryable ? "retry_scheduled" : "processing_failed";
+    const auditAction = retryable ? "ingestion.job.retry_scheduled" : "ingestion.job.failed";
+
+    const batch = await DB.batch([
+      DB.prepare([
+        "UPDATE ingestion_jobs",
+        "SET status = ?, available_at = ?, error_code = ?, last_error_at = ?,",
+        "started_at = NULL, lease_expires_at = NULL, lease_token = NULL,",
+        "updated_at = ?, completed_at = ?",
+        "WHERE id = ? AND job_type = 'import' AND status = 'running'",
+        "AND lease_token = ? AND lease_expires_at <= ?",
+      ].join(" ")).bind(
+        nextStatus, availableAt, errorCode, now, now,
+        retryable ? null : now,
+        row.id, row.leaseToken, now,
+      ),
+      DB.prepare([
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+        "SELECT ?, ?, ?, ?, NULL, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND status = ?",
+        "AND lease_token IS NULL AND last_error_at = ?)",
+      ].join(" ")).bind(
+        crypto.randomUUID(), row.id, eventType,
+        JSON.stringify({ reason: "lease_expired", attempts, maxAttempts, nextAvailableAt: availableAt }),
+        now, row.id, nextStatus, now,
+      ),
+      DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, NULL, ?, 'ingestion_job', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND status = ?",
+        "AND lease_token IS NULL AND last_error_at = ?)",
+      ].join(" ")).bind(
+        crypto.randomUUID(), auditAction, row.id,
+        JSON.stringify({ reason: "lease_expired", attempts, maxAttempts, nextStatus, availableAt }),
+        now, row.id, nextStatus, now,
+      ),
+    ]);
+    if (Number(batch?.[0]?.meta?.changes || 0) === 1) recovered += 1;
+  }
+  return recovered;
+}
+
+async function claimNextImportJob(DB, adminId, now = new Date().toISOString()) {
+  const candidate = await DB.prepare([
+    "SELECT j.id",
+    "FROM ingestion_jobs j",
+    "JOIN people p ON p.id = j.person_id AND p.archived_at IS NULL",
+    "WHERE j.job_type = 'import' AND j.status = 'queued'",
+    "AND j.available_at <= ? AND j.attempts < j.max_attempts",
+    "AND EXISTS (SELECT 1 FROM ingestion_file_manifest f",
+    "WHERE f.job_id = j.id AND f.deleted_at IS NULL)",
+    "AND NOT EXISTS (SELECT 1 FROM ingestion_file_manifest f",
+    "WHERE f.job_id = j.id AND f.deleted_at IS NULL AND f.upload_status != 'uploaded')",
+    "ORDER BY j.available_at, j.created_at, j.id LIMIT 1",
+  ].join(" ")).bind(now).first();
+
+  if (!candidate?.id) return null;
+
+  const leaseToken = crypto.randomUUID();
+  const leaseExpiresAt = createImportLeaseExpiry(Date.parse(now));
+  const batch = await DB.batch([
+    DB.prepare([
+      "UPDATE ingestion_jobs",
+      "SET status = 'running', attempts = attempts + 1, started_at = ?,",
+      "lease_expires_at = ?, lease_token = ?, updated_at = ?, error_code = NULL",
+      "WHERE id = ? AND job_type = 'import' AND status = 'queued'",
+      "AND available_at <= ? AND attempts < max_attempts",
+      "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ingestion_jobs.person_id AND p.archived_at IS NULL)",
+      "AND EXISTS (SELECT 1 FROM ingestion_file_manifest f WHERE f.job_id = ingestion_jobs.id AND f.deleted_at IS NULL)",
+      "AND NOT EXISTS (SELECT 1 FROM ingestion_file_manifest f WHERE f.job_id = ingestion_jobs.id",
+      "AND f.deleted_at IS NULL AND f.upload_status != 'uploaded')",
+    ].join(" ")).bind(now, leaseExpiresAt, leaseToken, now, candidate.id, now),
+    DB.prepare([
+      "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+      "SELECT ?, ?, 'processing_started', ?, ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND status = 'running' AND lease_token = ?)",
+    ].join(" ")).bind(
+      crypto.randomUUID(), candidate.id,
+      JSON.stringify({ leaseExpiresAt, leaseDurationMs: 10 * 60 * 1000 }),
+      adminId, now, candidate.id, leaseToken,
+    ),
+    DB.prepare([
+      "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+      "SELECT ?, ?, 'ingestion.job.claim', 'ingestion_job', ?, ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND status = 'running' AND lease_token = ?)",
+    ].join(" ")).bind(
+      crypto.randomUUID(), adminId, candidate.id,
+      JSON.stringify({ leaseExpiresAt }), now, candidate.id, leaseToken,
+    ),
+  ]);
+  if (Number(batch?.[0]?.meta?.changes || 0) !== 1) return null;
+
+  const job = await DB.prepare([
+    "SELECT id, person_id AS personId, job_type AS jobType, status,",
+    "attempts, max_attempts AS maxAttempts, lease_expires_at AS leaseExpiresAt,",
+    "created_at AS createdAt, started_at AS startedAt",
+    "FROM ingestion_jobs WHERE id = ? AND lease_token = ? LIMIT 1",
+  ].join(" ")).bind(candidate.id, leaseToken).first();
+  if (!job) return null;
+
+  const files = await DB.prepare([
+    "SELECT id, source_kind AS sourceKind, origin, original_filename AS originalFilename,",
+    "content_type AS contentType, size_bytes AS sizeBytes, sha256,",
+    "object_key AS objectKey, storage_object_id AS storageObjectId",
+    "FROM ingestion_file_manifest WHERE job_id = ? AND deleted_at IS NULL",
+    "ORDER BY created_at, id",
+  ].join(" ")).bind(candidate.id).all();
+
+  return {
+    job,
+    leaseToken,
+    files: files.results || [],
+  };
+}
+
+async function handleImportClaim(request, env, admin, url) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  try {
+    const recovered = await recoverExpiredImportJobs(env.DB);
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+    const claimed = await claimNextImportJob(env.DB, admin.id);
+    return json({
+      ok: true,
+      job: claimed ? {
+        ...claimed.job,
+        leaseToken: claimed.leaseToken,
+        files: claimed.files,
+      } : null,
+      recoveredExpiredLeases: recovered,
+    });
+  } catch {
+    return json({ ok: false, error: "database_unavailable" }, 503);
+  }
+}
+
+async function handlePersonImportJobAction(request, env, admin, url, personId, jobId, action) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  const body = ["cancel", "retry"].includes(action) ? { ok: true, value: {} } : await readJsonBody(request, 8192);
+  if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+  const value = body.value || {};
+
+  if (action === "heartbeat" || action === "complete" || action === "fail") {
+    if (!isValidImportLeaseToken(value.leaseToken)) {
+      return json({ ok: false, error: "invalid_import_lease_token" }, 400);
+    }
+    const allowed = action === "heartbeat" ? ["leaseToken"]
+      : action === "complete" ? ["leaseToken", "result"]
+        : ["leaseToken", "errorCode", "retryable"];
+    if (Object.keys(value).some((key) => !allowed.includes(key))) {
+      return json({ ok: false, error: "unsupported_import_job_action_field" }, 400);
+    }
+  }
+
+  try {
+    const person = await env.DB.prepare(
+      "SELECT id FROM people WHERE id = ? LIMIT 1",
+    ).bind(personId).first();
+    if (!person) return notFound();
+
+    const now = new Date().toISOString();
+    if (action === "heartbeat") {
+      const leaseExpiresAt = createImportLeaseExpiry(Date.parse(now));
+      const update = await env.DB.prepare([
+        "UPDATE ingestion_jobs",
+        "SET lease_expires_at = ?, updated_at = ?",
+        "WHERE id = ? AND person_id = ? AND job_type = 'import'",
+        "AND status = 'running' AND lease_token = ? AND lease_expires_at > ?",
+      ].join(" ")).bind(
+        leaseExpiresAt, now, jobId, personId, value.leaseToken, now,
+      ).run();
+      if (Number(update?.meta?.changes || 0) !== 1) {
+        return json({ ok: false, error: "import_job_lease_lost" }, 409);
+      }
+      return json({ ok: true, leaseExpiresAt });
+    }
+
+    if (action === "complete") {
+      let resultJson = null;
+      if (Object.prototype.hasOwnProperty.call(value, "result")) {
+        if (!value.result || typeof value.result !== "object" || Array.isArray(value.result)) {
+          return json({ ok: false, error: "import_job_result_must_be_object" }, 400);
+        }
+        resultJson = JSON.stringify(value.result);
+        if (new TextEncoder().encode(resultJson).byteLength > 6000) {
+          return json({ ok: false, error: "import_job_result_too_large" }, 400);
+        }
+      }
+      const batch = await env.DB.batch([
+        env.DB.prepare([
+          "UPDATE ingestion_jobs",
+          "SET status = 'succeeded', result_json = ?, error_code = NULL,",
+          "completed_at = ?, updated_at = ?, started_at = NULL,",
+          "lease_expires_at = NULL, lease_token = NULL",
+          "WHERE id = ? AND person_id = ? AND job_type = 'import'",
+          "AND status = 'running' AND lease_token = ? AND lease_expires_at > ?",
+        ].join(" ")).bind(
+          resultJson, now, now, jobId, personId, value.leaseToken, now,
+        ),
+        env.DB.prepare([
+          "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+          "SELECT ?, ?, 'processing_succeeded', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = 'succeeded' AND completed_at = ? AND lease_token IS NULL)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), jobId, resultJson || "{}", admin.id, now,
+          jobId, personId, now,
+        ),
+        env.DB.prepare([
+          "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+          "SELECT ?, ?, 'ingestion.job.succeed', 'ingestion_job', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = 'succeeded' AND completed_at = ? AND lease_token IS NULL)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), admin.id, jobId, resultJson || "{}", now,
+          jobId, personId, now,
+        ),
+      ]);
+      if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+        return json({ ok: false, error: "import_job_lease_lost" }, 409);
+      }
+      return json({ ok: true, status: "succeeded", completedAt: now });
+    }
+
+    if (action === "fail") {
+      const errorCode = typeof value.errorCode === "string" ? value.errorCode.trim() : "processing_failed";
+      if (!/^[a-z0-9_-]{1,80}$/.test(errorCode)) {
+        return json({ ok: false, error: "invalid_import_job_error_code" }, 400);
+      }
+      if (value.retryable !== undefined && typeof value.retryable !== "boolean") {
+        return json({ ok: false, error: "import_job_retryable_must_be_boolean" }, 400);
+      }
+      const current = await env.DB.prepare([
+        "SELECT attempts, max_attempts AS maxAttempts",
+        "FROM ingestion_jobs WHERE id = ? AND person_id = ? AND job_type = 'import'",
+        "AND status = 'running' AND lease_token = ? AND lease_expires_at > ? LIMIT 1",
+      ].join(" ")).bind(jobId, personId, value.leaseToken, now).first();
+      if (!current) return json({ ok: false, error: "import_job_lease_lost" }, 409);
+
+      const attempts = Number(current.attempts) || 0;
+      const maxAttempts = Number(current.maxAttempts) || 1;
+      const retryable = value.retryable !== false && attempts < maxAttempts;
+      const nextStatus = retryable ? "queued" : "failed";
+      const availableAt = retryable
+        ? new Date(Date.parse(now) + computeImportRetryDelayMs(Math.max(1, attempts))).toISOString()
+        : now;
+      const batch = await env.DB.batch([
+        env.DB.prepare([
+          "UPDATE ingestion_jobs",
+          "SET status = ?, available_at = ?, error_code = ?, last_error_at = ?,",
+          "completed_at = ?, updated_at = ?, started_at = NULL,",
+          "lease_expires_at = NULL, lease_token = NULL",
+          "WHERE id = ? AND person_id = ? AND job_type = 'import'",
+          "AND status = 'running' AND lease_token = ? AND lease_expires_at > ?",
+        ].join(" ")).bind(
+          nextStatus, availableAt, errorCode, now,
+          retryable ? null : now, now, jobId, personId, value.leaseToken, now,
+        ),
+        env.DB.prepare([
+          "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+          "SELECT ?, ?, ?, ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = ? AND last_error_at = ? AND lease_token IS NULL)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), jobId, retryable ? "retry_scheduled" : "processing_failed",
+          JSON.stringify({ errorCode, attempts, maxAttempts, nextStatus, availableAt }),
+          admin.id, now, jobId, personId, nextStatus, now,
+        ),
+        env.DB.prepare([
+          "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+          "SELECT ?, ?, ?, 'ingestion_job', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = ? AND last_error_at = ? AND lease_token IS NULL)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), admin.id,
+          retryable ? "ingestion.job.retry_scheduled" : "ingestion.job.failed",
+          jobId, JSON.stringify({ errorCode, attempts, maxAttempts, nextStatus, availableAt }),
+          now, jobId, personId, nextStatus, now,
+        ),
+      ]);
+      if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+        return json({ ok: false, error: "import_job_lease_lost" }, 409);
+      }
+      return json({ ok: true, status: nextStatus, availableAt, attempts, maxAttempts });
+    }
+
+    if (action === "cancel") {
+      if (!await consumeWriteLimit(env.DB, admin.id)) {
+        return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+      }
+      const batch = await env.DB.batch([
+        env.DB.prepare([
+          "UPDATE ingestion_jobs",
+          "SET status = 'cancelled', cancelled_at = ?, completed_at = ?,",
+          "updated_at = ?, started_at = NULL, lease_expires_at = NULL, lease_token = NULL",
+          "WHERE id = ? AND person_id = ? AND job_type = 'import'",
+          "AND status IN ('queued','running')",
+        ].join(" ")).bind(now, now, now, jobId, personId),
+        env.DB.prepare([
+          "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+          "SELECT ?, ?, 'cancelled', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = 'cancelled' AND cancelled_at = ? AND lease_token IS NULL)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), jobId, JSON.stringify({ cancelledBy: "admin" }), admin.id, now,
+          jobId, personId, now,
+        ),
+        env.DB.prepare([
+          "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+          "SELECT ?, ?, 'ingestion.job.cancel', 'ingestion_job', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = 'cancelled' AND cancelled_at = ? AND lease_token IS NULL)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), admin.id, jobId,
+          JSON.stringify({ cancelled: true }), now, jobId, personId, now,
+        ),
+      ]);
+      if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+        return json({ ok: false, error: "import_job_not_cancellable" }, 409);
+      }
+      return json({ ok: true, status: "cancelled", cancelledAt: now });
+    }
+
+    if (action === "retry") {
+      if (!await consumeWriteLimit(env.DB, admin.id)) {
+        return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+      }
+      const prior = await env.DB.prepare(
+        "SELECT attempts FROM ingestion_jobs WHERE id = ? AND person_id = ? AND job_type = 'import' AND status = 'failed' LIMIT 1",
+      ).bind(jobId, personId).first();
+      if (!prior) return json({ ok: false, error: "import_job_not_retryable" }, 409);
+      const previousAttempts = Number(prior.attempts) || 0;
+      const batch = await env.DB.batch([
+        env.DB.prepare([
+          "UPDATE ingestion_jobs",
+          "SET status = 'queued', attempts = 0, error_code = NULL, available_at = ?,",
+          "started_at = NULL, lease_expires_at = NULL, lease_token = NULL,",
+          "last_error_at = ?, completed_at = NULL, cancelled_at = NULL, updated_at = ?",
+          "WHERE id = ? AND person_id = ? AND job_type = 'import' AND status = 'failed'",
+        ].join(" ")).bind(now, now, now, jobId, personId),
+        env.DB.prepare([
+          "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+          "SELECT ?, ?, 'retry_scheduled', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = 'queued' AND updated_at = ? AND attempts = 0)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), jobId,
+          JSON.stringify({ manual: true, previousAttempts, availableAt: now }),
+          admin.id, now, jobId, personId, now,
+        ),
+        env.DB.prepare([
+          "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+          "SELECT ?, ?, 'ingestion.job.manual_retry', 'ingestion_job', ?, ?, ?",
+          "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND person_id = ?",
+          "AND status = 'queued' AND updated_at = ? AND attempts = 0)",
+        ].join(" ")).bind(
+          crypto.randomUUID(), admin.id, jobId,
+          JSON.stringify({ previousAttempts, availableAt: now }),
+          now, jobId, personId, now,
+        ),
+      ]);
+      if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+        return json({ ok: false, error: "import_job_not_retryable" }, 409);
+      }
+      return json({ ok: true, status: "queued", attempts: 0, availableAt: now });
+    }
+
+    return json({ ok: false, error: "not_found" }, 404);
+  } catch {
+    return json({ ok: false, error: "database_unavailable" }, 503);
+  }
+}
 
 async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, failure, now) {
   try {
@@ -1216,7 +1625,18 @@ async function handleAdmin(request, env, ctx, url) {
     return handlePeopleCollection(request, env, admin, url);
   }
 
+  if (path === "/api/admin/imports/claim") {
+    return handleImportClaim(request, env, admin, url);
+  }
+
   const segments = path.split("/");
+  if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "imports" &&
+      segments[6] && ["heartbeat", "complete", "fail", "cancel", "retry"].includes(segments[7])) {
+    return handlePersonImportJobAction(
+      request, env, admin, url, segments[4], segments[6], segments[7],
+    );
+  }
   if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "imports" &&
       segments[6] && segments[7] === "upload") {
@@ -1258,6 +1678,15 @@ async function handleAdmin(request, env, ctx, url) {
 }
 
 export default {
+  async scheduled(controller, env) {
+    if (!env.DB) throw new Error("D1 binding is required for ingestion lease recovery");
+    const scheduledAt = Number(controller?.scheduledTime);
+    const now = Number.isFinite(scheduledAt)
+      ? new Date(scheduledAt).toISOString()
+      : new Date().toISOString();
+    await recoverExpiredImportJobs(env.DB, now);
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
