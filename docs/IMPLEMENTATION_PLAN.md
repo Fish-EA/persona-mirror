@@ -1,7 +1,7 @@
 # Persona Mirror 改造实施计划
 
-目标仓库：Fish-EA/persona-mirror（用户自己的 Fork）  
-开发分支：feature/cloud-foundation  
+目标仓库：Fish-EA/persona-mirror（用户自己的 Fork）
+开发分支：feature/cloud-foundation
 上游仓库：仅作只读参考，禁止推送或提交。
 
 ## 不可退化原则
@@ -14,12 +14,15 @@
 
 ## 阶段 1：云端基础与安全
 
-- 目标平台：Cloudflare Workers + Static Assets。
-- 数据：D1 保存档案元数据、答卷、权限、任务及版本；R2 用于原始上传文件（需先启用 R2 产品）。
-- 管理员：Cloudflare Access 邮箱验证 + 应用层独立密码；密码仅由服务端 Argon2id 校验，浏览器不保存密码哈希作为凭证。
-- AI 密钥：仅保存在 Worker Secrets，不进入浏览器、仓库或日志。
+- 目标平台：Cloudflare Workers + D1；文件对象存储使用 Tigris。
+- 数据：D1 保存档案元数据、答卷、权限、任务及版本；Tigris 私有 Bucket 保存原始上传文件。
+- 管理员身份第一层：Cloudflare Access 提供登录身份，Worker 只信任 ctx.access.getIdentity() 返回的身份。
+- 应用层再使用 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST 做精确邮箱匹配；首个 Owner 由指定邮箱初始化，其他人不能自动成为管理员。
+- 未配置 Owner 和邮箱白名单时，所有管理 API 默认关闭。
+- 独立应用密码 / 二次验证仍是待完成事项；完成前不得开放正式公网入口。
+- AI 密钥与 Tigris 密钥仅保存在 Worker Secrets，不进入浏览器、仓库或日志。
 - API：所有管理员接口服务端鉴权；公开 AI 接口改为受控业务接口；增加速率限制、输入上限和成本保护。
-- 开发/生产隔离：先创建独立开发资源；未经确认不绑定正式域名、不触碰现有 Worker 路由或 DNS。
+- 开发/生产隔离：先使用独立开发资源；未经确认不绑定正式域名、不触碰现有 Worker 路由或 DNS。
 
 ## AI 岗位调度
 
@@ -37,7 +40,7 @@
 ## 阶段 2 以后
 
 - 朋友分享链接、答卷提交及初始结果访问。
-- 管理员档案工作台与采集室。
+- 管理员档案工作台与「采集室」。
 - 文本/图片/压缩包导入、OCR、发言人映射、去重、人工核验。
 - 语言指纹与证据库、人工修正、版本比较及最终结果发布。
 - 移动端验收、安全测试、备份恢复与正式部署。
@@ -49,3 +52,4 @@
 - 开发环境与生产环境分离。
 - 未确认正式域名之前，不添加 DNS 记录或 Worker 路由。
 - 未确认 R2 启用/计费状态之前，不开通 R2。
+- workers.dev 和 Preview 子域名保持关闭，直到管理员身份、安全与成本控制验收完成。
