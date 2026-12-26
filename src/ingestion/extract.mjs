@@ -2,7 +2,7 @@ export const IMPORT_EXTRACTOR_VERSION = "text-v1";
 export const MAX_EVIDENCE_EXCERPT_CHARS = 4000;
 export const MAX_EVIDENCE_CONTEXT_CHARS = 6000;
 
-const MESSAGE_KEYS = ["messages", "records", "items", "entries", "history", "chat_history", "conversation", "conversations", "data"];
+const MESSAGE_KEYS = ["messages", "mapping", "records", "items", "entries", "history", "chat_history", "conversation", "conversations", "data"];
 const TEXT_KEYS = ["content", "text", "message", "body", "answer", "response", "value", "parts"];
 
 function normalizeText(value) {
@@ -52,7 +52,7 @@ function speakerOf(record) {
 
 function timestampOf(record) {
   if (!record || typeof record !== "object") return null;
-  for (const key of ["occurred_at", "occurredAt", "timestamp", "created_at", "createdAt", "time", "date"]) {
+  for (const key of ["occurred_at", "occurredAt", "timestamp", "created_at", "createdAt", "create_time", "createTime", "time", "date"]) {
     const value = record[key];
     let milliseconds = NaN;
     if (typeof value === "number" && Number.isFinite(value)) {
@@ -80,10 +80,17 @@ function findMessageArray(root) {
       return null;
     }
     for (const key of MESSAGE_KEYS) {
-      if (Object.prototype.hasOwnProperty.call(value, key)) {
-        const nested = visit(value[key], depth + 1);
-        if (nested) return nested;
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+      const child = value[key];
+      if ((key === "mapping" || key === "messages") && child &&
+          typeof child === "object" && !Array.isArray(child)) {
+        const keyedRows = Object.values(child)
+          .map((item) => item && typeof item === "object" && item.message ? item.message : item)
+          .filter((item) => firstText(item).trim());
+        if (keyedRows.length) return keyedRows;
       }
+      const nested = visit(child, depth + 1);
+      if (nested) return nested;
     }
     for (const [key, child] of Object.entries(value)) {
       if (MESSAGE_KEYS.includes(key)) continue;
