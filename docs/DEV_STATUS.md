@@ -178,6 +178,6 @@
 - 补充：Tigris Snapshot Bucket 上，不带 versionId 的普通 DELETE 会创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 与所有快照中移除该版本。若 Soft Delete 同时开启，还需永久 purge 软删除版本。当前 Bucket 类型/配置未核实。
 - D1 Time Travel 官方保留期为 Workers Free 7 天 / Paid 30 天；当前账户计划未知。恢复旧时间点是原地覆盖数据库的破坏性操作，可能复活擦除前资料。
 - Worker Logs 已持久化、10% 采样、query-string redaction 开启。Cloudflare 官方文档称最长保留 7 天；Invocation Logs 包含 URL/path/headers、不含请求 body，query-string redaction 不会清除 path。当前 Worker 源码无 console.* 自定义日志，但平台 Invocation Logs 仍存在。
-- 发现参与者设备数据不在云端：问卷答案存在 localStorage、生成结果存在 sessionStorage、声音 Blob 存在 IndexedDB；ATiLink 还会在其本地安装目录保存导出的声音 ZIP。生成答卷也会发送给用户选定的 AI 服务商。项目不能把删除 D1/Tigris 宣称为删除这些外部副本。
+- 发现参与者设备数据不在云端：问卷答案存在 localStorage、生成结果存在 sessionStorage、声音 Blob 存在 IndexedDB；ATiLink 还会在其本地安装目录保存导出的声音 ZIP。未来分享链接流程中，答卷会发送给项目后台选定的 AI 服务商，而不是答题者自己选择的服务商；独立 SOULPRINT 的本地模式仍可由使用者自行配置。项目不能把删除 D1/Tigris 宣称为删除 AI 服务商侧副本。
 - 当前浏览器声音库没有可靠的逐人物隔离 ID；只能清空整库，尚不能安全地按单个人物选择性清理。后续需要本地清理入口和清晰提示。
 - 当前阶段仍为只读盘点：没有创建 migration 0006，没有修改 D1 或 Worker，没有执行 Tigris 网络请求或清理人物数据。
