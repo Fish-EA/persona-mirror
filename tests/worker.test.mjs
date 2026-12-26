@@ -439,9 +439,10 @@ function makeDb() {
               created_by: params[10], created_at: params[11], deleted_at: null,
             });
           } else if (sql.startsWith("INSERT INTO ingestion_job_events")) {
+            const staticType = sql.match(/'([a-z_]+)'/);
+            const eventType = staticType ? staticType[1] : params[2];
             state.importEvents.push({
-              id: params[0], job_id: params[1],
-              event_type: sql.includes("'upload_failed'") ? "upload_failed" : "created",
+              id: params[0], job_id: params[1], event_type: eventType,
               details_json: params[2], created_by: params[3], created_at: params[4],
             });
           } else if (sql.startsWith("INSERT OR IGNORE INTO admin_users")) {
