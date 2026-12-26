@@ -22,7 +22,7 @@ function cleanFilename(value) {
     filename.length > 255 ||
     filename === "." ||
     filename === ".." ||
-    /[\\/\\\\\\u0000-\\u001f\\u007f]/.test(filename)
+    /[\\/\\\\\\x00-\\x1f\\x7f]/.test(filename)
   ) return null;
   return filename;
 }
