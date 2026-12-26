@@ -166,3 +166,9 @@
 - 已应用迁移 0001–0005 不得修改；migration 0006 尚未创建。
 - D1 Time Travel/备份、Tigris 对象版本、Cloudflare Logs/Traces 等外部副本保留边界仍待核实；不能声称所有副本即时擦除。
 - 本轮只读核对确认当前业务数据表为 0 行；没有创建迁移、写入 D1 业务数据、调用 Tigris 网络操作或部署 Worker。
+- 2026-12-27 完成人物资料清理第一轮代码盘点，详见 `docs/PERSON_DATA_ERASURE.md`：已列出 Worker 人物写入 API、scheduled 后台写入路径、当前 D1 人物关联表、audit_log target_type 归属映射，以及浏览器本地存储和 AI / ATiLink 外部副本。
+- 当前 `share_links` / `survey_submissions` 表已存在，但 Worker 尚无公开分享/问卷写入路由；未来实现时必须加入人物冻结和清理范围。
+- 当前 Tigris 对象 key 使用 `people/{personId}/imports/{fileId}/{sha256}`；单对象删除已实现，但按人物前缀列举对象尚未实现，彻底清理需补充并验证，且不能漏掉孤立对象。
+- 发现参与者设备数据不在云端：问卷答案存在 localStorage、生成结果存在 sessionStorage、声音 Blob 存在 IndexedDB；ATiLink 还会在其本地安装目录保存导出的声音 ZIP。生成答卷也会发送给用户选定的 AI 服务商。项目不能把删除 D1/Tigris 宣称为删除这些外部副本。
+- 当前浏览器声音库没有可靠的逐人物隔离 ID；只能清空整库，尚不能安全地按单个人物选择性清理。后续需要本地清理入口和清晰提示。
+- 当前阶段仍为只读盘点：没有创建 migration 0006，没有修改 D1 或 Worker，没有执行 Tigris 网络请求或清理人物数据。
