@@ -60,7 +60,7 @@ async function signingKey(secret, date, region) {
 }
 
 function formatAmzDate(date) {
-  return date.toISOString().replace(/[:-]/g, "").replace(/\\.\\d{3}Z$/, "Z");
+  return date.toISOString().replace(/[:-]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
 export async function createPresignedObjectUrl({
@@ -105,7 +105,7 @@ export async function createPresignedObjectUrl({
   if (config.provider === "tigris") {
     // Tigris requires virtual-hosted addressing: bucket.t3.storage.dev/key.
     endpoint.hostname = config.bucket + "." + endpoint.hostname;
-    endpoint.pathname = endpoint.pathname.replace(/\\/+$/, "");
+    endpoint.pathname = endpoint.pathname.replace(/\/+$/, "");
   }
   headers.host = endpoint.host;
 
@@ -113,7 +113,7 @@ export async function createPresignedObjectUrl({
   const shortDate = amzDate.slice(0, 8);
   const scope = shortDate + "/" + config.region + "/s3/aws4_request";
   const encodedKey = encodeObjectKey(objectKey);
-  const basePath = endpoint.pathname.replace(/\\/+$/, "");
+  const basePath = endpoint.pathname.replace(/\/+$/, "");
   const canonicalUri = config.provider === "tigris"
     ? basePath + "/" + encodedKey
     : basePath + "/" + encodeRfc3986(config.bucket) + "/" + encodedKey;
