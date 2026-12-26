@@ -114,6 +114,22 @@ export const ADMIN_HTML = String.raw`<!doctype html>
     <div class="dialog-card">
       <div class="dialog-head"><div><p class="eyebrow">EVIDENCE RECORD</p><h2 id="evidence-detail-title">证据详情</h2><p class="dialog-subtitle" id="evidence-detail-id"></p></div><button class="icon-button" type="button" data-close="evidence-detail-dialog" aria-label="关闭">×</button></div>
       <div id="evidence-detail-tags" class="evidence-detail-tags"></div>
+      <div class="evidence-edit-toolbar"><span id="evidence-edit-hint">原始来源与 provenance 不可修改</span><button class="button light" id="evidence-edit-toggle" type="button">校正 / 核验</button></div>
+      <form id="evidence-edit-form" class="evidence-edit-form" hidden>
+        <label class="field"><span>发言人</span><input id="evidence-edit-speaker" maxlength="120"></label>
+        <label class="field"><span>证据片段 <i>最多 4,000 字符</i></span><textarea id="evidence-edit-excerpt" maxlength="4000" rows="4" required></textarea></label>
+        <label class="field"><span>上下文 <i>最多 6,000 字符</i></span><textarea id="evidence-edit-context" maxlength="6000" rows="4"></textarea></label>
+        <label class="field"><span>发生时间 <i>ISO 8601，可留空</i></span><input id="evidence-edit-occurred-at" maxlength="40" placeholder="2026-12-20T10:30:00Z"></label>
+        <label class="field"><span>核验状态</span><select id="evidence-edit-state">
+          <option value="unreviewed">待核验</option>
+          <option value="verified">已核验</option>
+          <option value="corrected">已校正</option>
+          <option value="rejected">已排除</option>
+        </select></label>
+        <label class="field"><span>修改 / 核验理由 <i>必填，2–500 字符</i></span><textarea id="evidence-edit-reason" maxlength="500" rows="3" required placeholder="说明依据、修改点或核验结论…"></textarea></label>
+        <p class="evidence-edit-help">修改了文字内容或发生时间时，必须将状态设为“已校正”。只改变核验状态也会生成新版本。</p>
+        <div class="dialog-actions"><button class="button light" id="evidence-edit-cancel" type="button">取消</button><button class="button primary" id="evidence-edit-submit" type="submit">保存为新版本</button></div>
+      </form>
       <section class="evidence-detail-block"><h3>原始片段</h3><pre id="evidence-detail-excerpt" class="evidence-detail-text"></pre></section>
       <section class="evidence-detail-block"><h3>上下文</h3><pre id="evidence-detail-context" class="evidence-detail-text"></pre></section>
       <section class="evidence-detail-block"><h3>来源信息</h3><pre id="evidence-detail-provenance" class="evidence-detail-text"></pre></section>
@@ -283,6 +299,13 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .revision-note { margin: 7px 0 0; color: #92988e; font-size: 10px; }
 .revision-json { margin-top: 8px; max-height: 260px; }
 .revision-empty { color: #a2a79d; font-size: 11px; padding: 8px 0; }
+.evidence-edit-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0 0; border-top: 1px solid #efeee9; }
+.evidence-edit-toolbar span { color: #969d92; font-size: 9px; }
+.evidence-edit-form { margin-top: 12px; padding: 14px; border: 1px solid #e8ebe3; border-radius: 8px; background: #fbfcf9; }
+.evidence-edit-form .field { margin-bottom: 11px; }
+.evidence-edit-form .field input, .evidence-edit-form .field textarea, .evidence-edit-form .field select { font-size: 11px; }
+.evidence-edit-help { margin: 2px 0 10px; color: #899187; font-size: 10px; line-height: 1.6; }
+.evidence-edit-form .dialog-actions { padding-top: 4px; }
 .split-actions { justify-content: space-between; align-items: center; border-top: 1px solid #efeee9; margin-top: 18px; padding-top: 16px; }
 .split-actions > div { display: flex; gap: 8px; }
 .button.danger-quiet { background: #fff; border-color: #f0e2df; color: var(--red); }
@@ -352,7 +375,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0 };
+  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -384,6 +407,13 @@ export const ADMIN_JS = String.raw`(() => {
       person_is_already_archived: "该档案已经归档。",
       person_is_not_archived: "该档案当前并未归档。",
       not_found: "档案不存在，可能已被移除。",
+      evidence_change_reason_must_be_2_to_500_characters: "请填写 2–500 个字符的修改或核验理由。",
+      evidence_text_changes_require_corrected_state: "修改内容后，请将核验状态设为“已校正”。",
+      invalid_evidence_state_transition: "当前核验状态不允许这样流转，请刷新后检查。",
+      evidence_revision_history_inconsistent: "修订记录不连续，已停止修改以保护历史数据。",
+      evidence_changed_concurrently: "这条证据刚刚被其他操作更新，请重新打开后再试。",
+      evidence_excerpt_required: "证据片段不能为空。",
+      evidence_occurred_at_must_be_iso8601: "发生时间请使用带时区的 ISO 8601 格式。",
     };
     return messages[code] || "操作未完成（" + (code || "unknown_error") + "）。";
   }
@@ -668,6 +698,19 @@ export const ADMIN_JS = String.raw`(() => {
       if (requestId !== state.evidenceDetailRequestId || state.activePerson?.id !== personId) return;
 
       const evidence = result.evidence;
+      state.activeEvidenceDetail = evidence;
+      const editForm = $("#evidence-edit-form");
+      editForm.hidden = true;
+      editForm.reset();
+      $("#evidence-edit-toggle").hidden = !!state.activePerson.archivedAt;
+      $("#evidence-edit-hint").textContent = state.activePerson.archivedAt
+        ? "已归档人物的证据只允许查看"
+        : "原始来源与 provenance 不可修改";
+      $("#evidence-edit-speaker").value = evidence.speaker || "";
+      $("#evidence-edit-excerpt").value = evidence.excerpt || "";
+      $("#evidence-edit-context").value = evidence.contextText || "";
+      $("#evidence-edit-occurred-at").value = evidence.occurredAt || "";
+      $("#evidence-edit-state").value = evidence.verificationState;
       const sourceLabel = evidenceSourceLabels[evidence.sourceType] || "其他来源";
       const stateLabel = evidenceStateLabels[evidence.verificationState] || "状态未知";
       $("#evidence-detail-title").textContent = sourceLabel + " · " + stateLabel;
@@ -708,6 +751,44 @@ export const ADMIN_JS = String.raw`(() => {
       evidenceDetailDialog.showModal();
     } catch (error) {
       if (requestId === state.evidenceDetailRequestId) toast(error.message, true);
+    }
+  }
+
+  async function submitEvidenceRevision(event) {
+    event.preventDefault();
+    if (!state.activePerson || !state.activeEvidenceDetail || state.evidenceEditSubmitting) return;
+
+    const submit = $("#evidence-edit-submit");
+    const personId = state.activePerson.id;
+    const evidenceId = state.activeEvidenceDetail.id;
+    const payload = {
+      speaker: $("#evidence-edit-speaker").value,
+      excerpt: $("#evidence-edit-excerpt").value,
+      contextText: $("#evidence-edit-context").value,
+      occurredAt: $("#evidence-edit-occurred-at").value.trim() || null,
+      verificationState: $("#evidence-edit-state").value,
+      changeReason: $("#evidence-edit-reason").value.trim(),
+    };
+
+    state.evidenceEditSubmitting = true;
+    submit.disabled = true;
+    submit.textContent = "正在保存…";
+    try {
+      const result = await api(
+        "/api/admin/people/" + encodeURIComponent(personId) +
+        "/evidence/" + encodeURIComponent(evidenceId) + "/revisions",
+        { method: "POST", body: payload },
+      );
+      toast("已保存为第 " + result.evidence.revisionNumber + " 版，原始快照已保留。");
+      evidenceDetailDialog.close();
+      await loadEvidence(true);
+      await openEvidenceDetail(personId, evidenceId);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.evidenceEditSubmitting = false;
+      submit.disabled = false;
+      submit.textContent = "保存为新版本";
     }
   }
 
@@ -817,7 +898,17 @@ export const ADMIN_JS = String.raw`(() => {
   });
   evidenceDetailDialog.addEventListener("close", () => {
     state.evidenceDetailRequestId += 1;
+    state.activeEvidenceDetail = null;
+    $("#evidence-edit-form").hidden = true;
   });
+  $("#evidence-edit-toggle").addEventListener("click", () => {
+    $("#evidence-edit-form").hidden = !$("#evidence-edit-form").hidden;
+  });
+  $("#evidence-edit-cancel").addEventListener("click", () => {
+    $("#evidence-edit-form").hidden = true;
+    $("#evidence-edit-reason").value = "";
+  });
+  $("#evidence-edit-form").addEventListener("submit", submitEvidenceRevision);
   $("#refresh-button").addEventListener("click", loadPeople);
   $("#show-archived").addEventListener("change", (event) => {
     state.includeArchived = event.target.checked;
