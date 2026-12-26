@@ -1,4 +1,4 @@
-export const ADMIN_HTML = String.raw\`<!doctype html>
+export const ADMIN_HTML = String.raw`<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -97,9 +97,9 @@ export const ADMIN_HTML = String.raw\`<!doctype html>
 
   <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
 </body>
-</html>\`;
+</html>`;
 
-export const ADMIN_CSS = String.raw\`:root {
+export const ADMIN_CSS = String.raw`:root {
   color-scheme: light;
   --ink: #252923;
   --muted: #7c8178;
@@ -287,9 +287,9 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-}\`;
+}`;
 
-export const ADMIN_JS = String.raw\`(() => {
+export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
   const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, timer: null };
@@ -608,4 +608,4 @@ export const ADMIN_JS = String.raw\`(() => {
   });
 
   loadPeople();
-})();\`;
+})();`;
