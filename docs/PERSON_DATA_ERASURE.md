@@ -104,7 +104,7 @@
 - 当前 `src/storage/object-operations.mjs` 实现了按单个 object key 的 PUT / HEAD / DELETE；**仓库源码尚未实现按人物前缀列举对象、列举对象版本或快照清理**。
 - Tigris 官方 S3 API 文档列出 `ListObjectsV2`（含 prefix / pagination）和 `ListObjectVersions` 支持；Soft Delete 文档说明 `ListObjectVersions` 可按 prefix 分页返回已删除版本，即使 Bucket 未启用传统 versioning。这是供应商能力，不代表当前项目代码已接入或真实网络验收通过。
 - Tigris Soft Delete 是 Bucket 级设置。若启用，普通对象 DELETE 会进入可恢复的已删除状态；保留期可设 7–90 天，首次启用默认 7 天，期间仍占用存储。永久清除需要按每个 deleted version 的 versionId 执行专门 purge（`DELETE ?versionId=...` 并带 `X-Tigris-Soft-Delete: true`）；普通 DELETE 成功不等于永久清除。
-- 若 Bucket 是 Snapshot 类型，Tigris 文档说明其版本能力已启用；在线 Bucket 的删除不会影响既有快照，必须定位快照中的对象版本并永久删除。Object Lock / retention / legal hold 也可能拒绝删除或限制提前清除。
+- 若 Bucket 是 Snapshot 类型，Tigris 文档说明其版本能力已启用；不带 versionId 的普通 DELETE 会创建 delete marker，较早版本仍可能保持可读。可用 ListBuckets + `X-Tigris-Snapshot: {bucket}` 列举快照，并用 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查特定快照内容。对具体 object version 执行 version-aware DELETE，官方说明会从 Bucket 与所有快照中一起移除该版本；若 Soft Delete 同时启用，该版本还需按 Soft Delete 流程永久 purge。Object Lock / retention / legal hold 也可能拒绝删除或限制提前清除。
 - **当前实际 Bucket 是否启用 Soft Delete、Snapshot、Object Lock / Legal Hold、保留期分别是什么，尚未检查。** 不得假设启用或未启用。
 - 人物清理不能只遍历 D1 manifest：需枚举 live objects、deleted versions、启用时的快照版本，并与 manifest、`storage_objects` 交叉核对，覆盖 D1 未登记的孤立对象。每个分页游标都必须处理完毕。
 - Tigris 真实网络 PUT / GET / DELETE、ListObjectsV2、ListObjectVersions、永久 purge 与快照级清理尚未验收。官方能力列表不是本项目端到端测试证明。
@@ -177,7 +177,7 @@
 - 通过 `ListObjectsV2` 按 `people/{personId}/` 列举 live objects，处理全部分页；再用 `ListObjectVersions` 列举相应前缀的 deleted / historical versions，处理 KeyMarker / VersionIDMarker 等分页游标。
 - 与 D1 的 `storage_objects`、`ingestion_file_manifest` 清单交叉核对；清单中有而实际存储不存在、实际存储有但 D1 无记录、同一 key 有多个版本，都要形成明确处理分支。
 - 若 Soft Delete 已启用，普通 DELETE 只表示进入可恢复删除状态。必须按版本 ID 对每个已删除版本做不可逆永久 purge，并确认 purge 结果；重复请求和 404 需区分“版本本来不存在”与“尚有其他版本”。
-- 若 Bucket 为 Snapshot 类型，在线对象删除不清除旧快照；必须枚举相关快照并清理快照持有的对象版本。若供应商无法验证快照范围或 purge 结果，不得报告永久清理完成。
+- 若 Bucket 为 Snapshot 类型，先列举快照并检查目标对象是否存在于历史快照。普通无 versionId DELETE 只创建 delete marker，不会清除旧版本；按 versionId 删除对象版本才会从 Bucket 与所有快照中移除该版本。若 Soft Delete 开启，则还需对已软删除版本执行 permanent purge。若供应商无法验证快照范围或 purge 结果，不得报告永久清理完成。
 - 若 Object Lock / retention / legal hold 阻止删除，应停在等待状态，显示安全错误码与供应商限制；不得绕过法定保留，也不得先删 D1 清单。
 - 删除采用有界批次与可恢复重试；暂时失败时保留临时清理请求状态和安全错误码，不得提前报告完成。
 - 只有确认 live objects、所有相关 deleted versions、所有快照副本均已清理，才进入数据库最终清理。
