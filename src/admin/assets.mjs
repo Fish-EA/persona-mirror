@@ -91,6 +91,21 @@ export const ADMIN_HTML = String.raw`<!doctype html>
       <label class="field"><span>人物名称</span><input id="detail-name" maxlength="80" required></label>
       <label class="field"><span>备注</span><textarea id="detail-notes" maxlength="1500" rows="4"></textarea></label>
       <section class="profile-section"><div class="section-title"><h3>人格档案</h3><span id="profile-count">0 条</span></div><div id="profile-list" class="profile-list"></div></section>
+      <section class="evidence-section">
+        <div class="section-title"><div><h3>证据条目</h3><p class="section-hint">只读预览 · 原始证据与修订历史不会被覆盖</p></div><span id="evidence-count">0 条</span></div>
+        <div class="evidence-toolbar">
+          <input id="evidence-search" type="search" maxlength="80" placeholder="搜索发言人或证据片段…" autocomplete="off" aria-label="搜索证据">
+          <select id="evidence-state-filter" aria-label="按核验状态筛选">
+            <option value="">全部状态</option>
+            <option value="unreviewed">待核验</option>
+            <option value="verified">已核验</option>
+            <option value="corrected">已校正</option>
+            <option value="rejected">已排除</option>
+          </select>
+        </div>
+        <div id="evidence-list" class="evidence-list" aria-live="polite" aria-busy="false"></div>
+        <button class="button light evidence-load-more" id="evidence-load-more" type="button" hidden>加载更多证据</button>
+      </section>
       <div class="dialog-actions split-actions"><button class="button danger-quiet" id="archive-button" type="button">归档人物</button><div><button class="button light" type="button" data-close="detail-dialog">关闭</button><button class="button primary" type="submit" id="save-button">保存修改</button></div></div>
     </form>
   </dialog>
@@ -226,6 +241,25 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .profile-item strong { font-size: 11px; font-weight: 600; }
 .profile-item span { color: #92988e; font-size: 9px; }
 .profile-empty { color: #a2a79d; font-size: 11px; padding: 8px 0; }
+.section-hint { color: #9da197; font-size: 9px; margin: 4px 0 0; font-weight: 400; }
+.evidence-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
+.evidence-toolbar { display: grid; grid-template-columns: minmax(0,1fr) 128px; gap: 8px; margin: 0 0 10px; }
+.evidence-toolbar input, .evidence-toolbar select { min-width: 0; width: 100%; height: 35px; border: 1px solid #e7e8e1; border-radius: 6px; background: #fcfcfa; color: #687166; padding: 0 9px; font-size: 10px; outline: none; }
+.evidence-toolbar input:focus, .evidence-toolbar select:focus { border-color: #91a58f; background: white; }
+.evidence-toolbar input::placeholder { color: #b2b6ad; }
+.evidence-list { display: grid; gap: 8px; }
+.evidence-card { border: 1px solid #eeeee8; border-radius: 7px; padding: 11px 12px; background: #fff; min-width: 0; }
+.evidence-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 7px; }
+.evidence-labels { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.evidence-state { background: #f0f2ed; color: #627263; }
+.evidence-state.verified { background: #edf3ec; color: #4e7252; }
+.evidence-state.corrected { background: #f7f1e7; color: #92713f; }
+.evidence-state.rejected { background: #f6ecea; color: #9c5d54; }
+.evidence-excerpt { margin: 0 0 8px; color: #51584f; font-size: 11px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.evidence-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; color: #9a9f96; font-size: 9px; }
+.evidence-empty { color: #a2a79d; font-size: 11px; padding: 10px 2px; }
+.evidence-loading { color: #899187; font-size: 10px; padding: 10px 2px; }
+.evidence-load-more { width: 100%; margin-top: 8px; }
 .split-actions { justify-content: space-between; align-items: center; border-top: 1px solid #efeee9; margin-top: 18px; padding-top: 16px; }
 .split-actions > div { display: flex; gap: 8px; }
 .button.danger-quiet { background: #fff; border-color: #f0e2df; color: var(--red); }
@@ -292,7 +326,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null };
+  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -523,8 +557,104 @@ export const ADMIN_JS = String.raw`(() => {
       $("#archive-button").hidden = archived;
       $("#archive-button").textContent = "归档人物";
       $("#save-button").hidden = archived;
+      state.evidenceQuery = "";
+      state.evidenceState = "";
+      state.evidenceTotal = Number(result.evidenceSummary.total || 0);
+      $("#evidence-search").value = "";
+      $("#evidence-state-filter").value = "";
+      $("#evidence-count").textContent = state.evidenceTotal + " 条";
       detailDialog.showModal();
+      loadEvidence(true);
     } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  const evidenceSourceLabels = {
+    chat_text: "聊天文本",
+    chat_image: "聊天图片",
+    audio: "音频",
+    questionnaire: "问卷",
+    manual_note: "人工备注",
+    other: "其他来源",
+  };
+  const evidenceStateLabels = {
+    unreviewed: "待核验",
+    verified: "已核验",
+    corrected: "已校正",
+    rejected: "已排除",
+  };
+
+  function renderEvidence() {
+    const container = $("#evidence-list");
+    container.replaceChildren();
+    container.setAttribute("aria-busy", state.evidenceLoading ? "true" : "false");
+    $("#evidence-load-more").hidden = !state.evidenceCursor;
+    $("#evidence-load-more").disabled = state.evidenceLoading;
+    $("#evidence-load-more").textContent = state.evidenceLoading ? "正在读取…" : "加载更多证据";
+
+    if (state.evidenceLoading && !state.evidence.length) {
+      container.append(element("p", "evidence-loading", "正在读取证据…"));
+      return;
+    }
+    if (!state.evidence.length) {
+      const message = state.evidenceQuery || state.evidenceState
+        ? "没有符合当前筛选条件的证据。"
+        : "暂时还没有采集到证据条目。";
+      container.append(element("p", "evidence-empty", message));
+      return;
+    }
+
+    state.evidence.forEach((item) => {
+      const card = element("article", "evidence-card");
+      const head = element("div", "evidence-card-head");
+      const labels = element("div", "evidence-labels");
+      labels.append(element("span", "tag", evidenceSourceLabels[item.sourceType] || "其他来源"));
+      labels.append(element("span", "tag evidence-state " + (item.verificationState || "unreviewed"),
+        evidenceStateLabels[item.verificationState] || "状态未知"));
+      head.append(labels);
+      card.append(head);
+
+      const excerpt = item.excerptPreview || "（没有文字片段）";
+      card.append(element("p", "evidence-excerpt", excerpt));
+
+      const meta = element("div", "evidence-meta");
+      if (item.speaker) meta.append(element("span", "", "发言人：" + item.speaker));
+      meta.append(element("span", "", "记录于 " + formatDate(item.createdAt)));
+      if (item.occurredAt) meta.append(element("span", "", "发生于 " + formatDate(item.occurredAt)));
+      meta.append(element("span", "", "修订 " + Number(item.revisionCount || 0) + " 次"));
+      card.append(meta);
+      container.append(card);
+    });
+  }
+
+  async function loadEvidence(reset) {
+    if (!state.activePerson) return;
+    const requestId = ++state.evidenceRequestId;
+    const personId = state.activePerson.id;
+    if (reset) {
+      state.evidence = [];
+      state.evidenceCursor = null;
+    }
+    state.evidenceLoading = true;
+    renderEvidence();
+
+    const params = new URLSearchParams({ limit: "50" });
+    if (state.evidenceQuery) params.set("q", state.evidenceQuery);
+    if (state.evidenceState) params.set("state", state.evidenceState);
+    if (!reset && state.evidenceCursor) params.set("cursor", state.evidenceCursor);
+
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/evidence?" + params.toString());
+      if (requestId !== state.evidenceRequestId || state.activePerson?.id !== personId) return;
+      state.evidence = reset ? (result.evidence || []) : state.evidence.concat(result.evidence || []);
+      state.evidenceCursor = result.nextCursor || null;
+      state.evidenceLoading = false;
+      renderEvidence();
+    } catch (error) {
+      if (requestId !== state.evidenceRequestId || state.activePerson?.id !== personId) return;
+      state.evidenceLoading = false;
+      renderEvidence();
       toast(error.message, true);
     }
   }
@@ -583,6 +713,20 @@ export const ADMIN_JS = String.raw`(() => {
   $("#create-form").addEventListener("submit", createPerson);
   $("#detail-form").addEventListener("submit", savePerson);
   $("#archive-button").addEventListener("click", archivePerson);
+  $("#evidence-search").addEventListener("input", (event) => {
+    state.evidenceQuery = event.target.value.trim();
+    window.clearTimeout(state.evidenceTimer);
+    state.evidenceTimer = window.setTimeout(() => loadEvidence(true), 220);
+  });
+  $("#evidence-state-filter").addEventListener("change", (event) => {
+    state.evidenceState = event.target.value;
+    loadEvidence(true);
+  });
+  $("#evidence-load-more").addEventListener("click", () => loadEvidence(false));
+  detailDialog.addEventListener("close", () => {
+    state.evidenceRequestId += 1;
+    state.activePerson = null;
+  });
   $("#refresh-button").addEventListener("click", loadPeople);
   $("#show-archived").addEventListener("change", (event) => {
     state.includeArchived = event.target.checked;
