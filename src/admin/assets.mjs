@@ -93,7 +93,7 @@ export const ADMIN_HTML = String.raw`<!doctype html>
       <section class="profile-section"><div class="section-title"><h3>人格档案</h3><span id="profile-count">0 条</span></div><div id="profile-list" class="profile-list"></div></section>
       <section class="import-section">
         <div class="section-title">
-          <div><h3>资料导入</h3><p class="section-hint">原始文件会先校验 SHA-256，再由服务器流式存入私有对象存储。</p></div>
+          <div><h3>资料导入</h3><p class="section-hint">原始文件会先校验 SHA-256，再由服务器流式存入私有对象存储。删除原始文件不会删除已提取的证据和历史修订。</p></div>
           <span id="import-task-count">0 个任务</span>
         </div>
         <div class="import-panel">
@@ -935,7 +935,7 @@ export const ADMIN_JS = String.raw`(() => {
     failed: "处理失败", cancelled: "已取消",
   };
   const IMPORT_FILE_LABELS = {
-    pending_upload: "待上传", uploaded: "已上传", failed: "上传失败", deleted: "已删除",
+    pending_upload: "待上传", uploaded: "已上传", failed: "上传失败", deleted: "原始文件已删除",
   };
 
   function formatBytes(value) {
@@ -1042,11 +1042,14 @@ export const ADMIN_JS = String.raw`(() => {
       card.append(head);
 
       const files = state.importManifestFiles.filter((file) => file.jobId === job.id);
-      const uploaded = files.filter((file) => file.uploadStatus === "uploaded").length;
-      const pending = files.filter((file) => file.uploadStatus === "pending_upload").length;
-      const failed = files.filter((file) => file.uploadStatus === "failed").length;
+      const activeFiles = files.filter((file) => !file.deletedAt);
+      const uploaded = activeFiles.filter((file) => file.uploadStatus === "uploaded").length;
+      const pending = activeFiles.filter((file) => file.uploadStatus === "pending_upload").length;
+      const failed = activeFiles.filter((file) => file.uploadStatus === "failed").length;
+      const deleted = files.length - activeFiles.length;
       card.append(element("p", "import-job-meta",
-        "共 " + files.length + " 个文件 · 已上传 " + uploaded + " · 待上传 " + pending + " · 失败 " + failed +
+        "当前文件 " + activeFiles.length + " 个 · 已上传 " + uploaded + " · 待上传 " + pending +
+        " · 失败 " + failed + (deleted ? " · 已删除 " + deleted : "") +
         " · " + formatBytes(job.totalBytes)));
       const fileList = element("div", "import-file-list");
       files.forEach((file) => {
@@ -1055,15 +1058,48 @@ export const ADMIN_JS = String.raw`(() => {
         details.append(element("strong", "", file.originalFilename || "未命名文件"));
         details.append(element("small", "", formatBytes(file.sizeBytes) + " · " + file.contentType));
         row.append(details);
-        const statusClass = file.uploadStatus === "failed" ? "failed" :
+        const statusText = file.deletionStatus === "pending"
+          ? "正在清理原始文件"
+          : (IMPORT_FILE_LABELS[file.uploadStatus] || "状态未知");
+        const statusClass = file.deletionStatus === "pending" || file.uploadStatus === "failed" ? "failed" :
           (file.uploadStatus === "uploaded" ? "uploaded" : "");
-        row.append(element("span", "import-status" + (statusClass ? " " + statusClass : ""),
-          IMPORT_FILE_LABELS[file.uploadStatus] || "状态未知"));
+        row.append(element("span", "import-status" + (statusClass ? " " + statusClass : ""), statusText));
+        if (!file.deletedAt && file.deletionStatus === "active") {
+          const remove = element("button", "row-button", "删除原始文件");
+          remove.type = "button";
+          remove.addEventListener("click", () => deleteImportFile(file));
+          row.append(remove);
+        }
         fileList.append(row);
       });
       card.append(fileList);
       container.append(card);
     });
+  }
+
+  async function deleteImportFile(file) {
+    if (!state.activePerson || !file?.id) return;
+    const confirmed = window.confirm(
+      "确定删除原始文件“" + (file.originalFilename || "未命名文件") +
+      "”吗？这会清理对象存储中的原始文件，但不会删除已经提取的证据片段或历史修订。"
+    );
+    if (!confirmed) return;
+    const personId = state.activePerson.id;
+    try {
+      const result = await api(
+        "/api/admin/people/" + encodeURIComponent(personId) + "/imports/" +
+        encodeURIComponent(file.id) + "/delete",
+        { method: "POST" },
+      );
+      if (result.deletionStatus === "pending") {
+        toast("删除请求已登记；原始文件清理暂未确认，系统会自动重试。");
+      } else {
+        toast("原始文件已删除；已有证据和修订记录仍保留。");
+      }
+      await loadImports(true);
+    } catch (error) {
+      toast(error.message, true);
+    }
   }
 
   async function loadImports(showLoading) {
@@ -1172,7 +1208,9 @@ export const ADMIN_JS = String.raw`(() => {
       }
 
       const existingByHash = new Map();
-      state.importManifestFiles.forEach((file) => existingByHash.set(file.sha256, file));
+      state.importManifestFiles
+        .filter((file) => !file.deletedAt && file.deletionStatus === "active")
+        .forEach((file) => existingByHash.set(file.sha256, file));
       const newItems = [];
       for (const item of items) {
         const existing = existingByHash.get(item.sha256);
