@@ -42,9 +42,9 @@
 - 详情 API 使用人物 ID + 证据 ID 双重过滤，避免跨人物读取；已删除证据不返回。
 - 证据 UI 当前只读，不允许直接覆盖原始证据或历史快照。
 - 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果；证据搜索框 Enter 不会触发人物资料表单提交。
-- 管理 API 支持档案 CRUD（软归档/恢复）、按人物读取证据列表与证据详情/修订历史；档案编辑/归档/恢复写入 append-only audit_log。
-- 最新 CI：commit db960ccbeb0fb1994d1e3910a7cd8eb9baf4ac16，57 项测试全部通过，独立 HTML 构建通过。
-- 当前 Cloudflare 生效 Worker Version ID：a32950d6-ea07-4631-888c-1a05b60e5537；Deployment ID：85df02ba-4894-4286-aac3-ff7e066c1874，流量比例 100%。
+- 管理 API 支持档案 CRUD（软归档/恢复）、按人物读取证据列表与证据详情/修订历史、登记导入清单和查询导入任务；档案/证据/导入登记写入 append-only audit_log。
+- 最新 CI：commit 44c7adec4be36be3884fc69b446905e6f63a693e，66 项测试全部通过，失败 0，独立 HTML 构建通过。
+- 当前 Cloudflare 生效 Worker Version ID：b8e4dc5a-a12f-433d-80ce-404e6bcef3a1；Deployment ID：48efc58d-a5c4-41bc-a809-08cbc3911690，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
 
@@ -59,7 +59,19 @@
 - 操作理由必填；source_type 和 provenance 不可修改。首次校正会在缺少旧历史时补录原始 revision 1，再创建新 revision。
 - 更新、revision 追加与审计记录在一个 D1 batch 中执行，并以 current_revision_number 做乐观并发控制；旧 revision 与审计记录受 append-only 触发器保护。
 - 真实 D1 EXPLAIN 已验证四类校正事务 SQL 可解析，但尚未对真实 D1 执行写入。真实业务表当前仍为空。
-- 下一步：扩展文本导入与文件导入任务，先设计导入文件清单、去重指纹、失败重试和对象存储删除/保留策略，再接 OCR 与发言人映射。
+- 导入清单与任务登记 API 已实现并部署；D1 migration 0003 已应用，CI 66/66 通过。下一步先做受保护的 Tigris 上传握手与上传后完整性确认，再实现后台任务消费、租约与重试，随后接纯文本解析、证据拆分和 OCR/发言人映射。
+
+### 阶段 2.5：导入清单登记（已实现并部署，真实文件传输待完成）
+
+- 新增 D1 migration 0003（已在 persona-mirror-dev 执行并登记 checksum），包括导入任务幂等指纹、重试/租约字段、文件 manifest、append-only job events。
+- 新增 POST/GET /api/admin/people/:personId/imports；要求 Cloudflare Access/Owner-only，写请求严格 Origin。
+- 通过 SHA-256 做同一人物的文件内容去重；同一 idempotency key + 同一请求指纹返回原任务，不重复创建；复用 key 但内容不同返回 409。
+- 文件限制：最多 10 个/任务，单文件 50 MiB，合计 100 MiB；按 source kind 限定 MIME，校验文件名、大小、SHA-256 和对象键格式。
+- 此阶段只登记元数据，状态为 queued / pending_upload，明确 uploadEnabled=false；没有接受文件字节，也没有开放外部上传接口。
+- 真实 D1 已验证 migration 和 SQL 解析；未插入任何真实任务/文件数据。CI 66/66 通过，独立 HTML build 通过。
+- 下一步上传阶段：实现短时签名上传授权（仅精确 object key / 方法 / MIME / 短时有效）、上传完成回调；由 Worker 对存储对象实际 HEAD/GET 验证字节数、Content-Type 与 SHA-256，验证成功后才转为 uploaded；失败对象要有清理策略。
+- 上传完成后建立 job lease/claim、心跳/租约超时、尝试次数上限、退避重试、失败终态和取消；再做 TXT/JSON/Markdown 提取与证据切分，不立即混入 OCR。
+- 任何真实 Tigris PUT/GET/DELETE 测试仅使用临时虚拟文件并立即清理，不上传真实人物素材。
 
 ## AI 岗位调度
 
