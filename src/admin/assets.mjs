@@ -754,6 +754,17 @@ export const ADMIN_JS = String.raw`(() => {
     }
   }
 
+  async function refreshActivePersonSummary(personId) {
+    const result = await api("/api/admin/people/" + encodeURIComponent(personId));
+    if (state.activePerson?.id !== personId) return;
+    state.activePerson = result.person;
+    const metrics = $("#detail-metrics");
+    metrics.replaceChildren();
+    setMetric(metrics, result.evidenceSummary.total, "证据条目");
+    setMetric(metrics, result.evidenceSummary.unreviewed, "待核验");
+    setMetric(metrics, result.profiles.length, "人格档案");
+  }
+
   async function submitEvidenceRevision(event) {
     event.preventDefault();
     if (!state.activePerson || !state.activeEvidenceDetail || state.evidenceEditSubmitting) return;
@@ -781,6 +792,8 @@ export const ADMIN_JS = String.raw`(() => {
       );
       toast("已保存为第 " + result.evidence.revisionNumber + " 版，原始快照已保留。");
       evidenceDetailDialog.close();
+      await loadPeople();
+      await refreshActivePersonSummary(personId);
       await loadEvidence(true);
       await openEvidenceDetail(personId, evidenceId);
     } catch (error) {
