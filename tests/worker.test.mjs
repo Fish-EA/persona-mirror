@@ -437,3 +437,35 @@ test("collection room rejects unsupported methods", async () => {
   assert.equal(response.status, 405);
   assert.equal(response.headers.get("allow"), "GET, HEAD");
 });
+
+test("admin mutations reject a missing or non-same-origin Origin header", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  const requests = [
+    new Request("https://dev.example.test/api/admin/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayName: "不得创建" }),
+    }),
+    new Request("https://dev.example.test/api/admin/people/person-x", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "Origin": "null" },
+      body: JSON.stringify({ displayName: "不得修改" }),
+    }),
+    new Request("https://dev.example.test/api/admin/people/person-x/archive", {
+      method: "POST",
+    }),
+    new Request("https://dev.example.test/api/admin/people/person-x/restore", {
+      method: "POST",
+      headers: { "Origin": "https://attacker.example", "Sec-Fetch-Site": "same-site" },
+    }),
+  ];
+
+  for (const request of requests) {
+    const response = await worker.fetch(request, env, ownerContext);
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error, "cross_origin_request_blocked");
+  }
+  assert.equal(DB.state.people.length, 0);
+  assert.equal(DB.state.audits.length, 0);
+});
