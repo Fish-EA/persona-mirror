@@ -300,6 +300,63 @@ async function handlePerson(request, env, admin, url, personId) {
   }
 }
 
+async function handleEvidenceDetail(request, env, personId, evidenceId) {
+  if (request.method !== "GET") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET" });
+  }
+
+  try {
+    const row = await env.DB.prepare([
+      "SELECT e.id, e.person_id AS personId, e.source_type AS sourceType, e.speaker,",
+      "e.excerpt, e.context_text AS contextText, e.occurred_at AS occurredAt,",
+      "e.verification_state AS verificationState,",
+      "e.current_revision_number AS currentRevisionNumber,",
+      "e.provenance_json AS provenanceJson, e.created_at AS createdAt, e.updated_at AS updatedAt",
+      "FROM evidence_items e",
+      "WHERE e.person_id = ? AND e.id = ? AND e.deleted_at IS NULL LIMIT 1",
+    ].join(" ")).bind(personId, evidenceId).first();
+
+    if (!row) return notFound();
+
+    const revisionsResult = await env.DB.prepare([
+      "SELECT er.id, er.revision_number AS revisionNumber,",
+      "er.snapshot_json AS snapshotJson, er.change_reason AS changeReason,",
+      "er.created_at AS createdAt, a.email AS createdByEmail",
+      "FROM evidence_revisions er",
+      "LEFT JOIN admin_users a ON a.id = er.created_by",
+      "WHERE er.evidence_id = ?",
+      "ORDER BY er.revision_number DESC LIMIT 50",
+    ].join(" ")).bind(evidenceId).all();
+
+    const evidence = {
+      id: row.id,
+      personId: row.personId,
+      sourceType: row.sourceType,
+      speaker: row.speaker,
+      excerpt: row.excerpt,
+      contextText: row.contextText,
+      occurredAt: row.occurredAt,
+      verificationState: row.verificationState,
+      currentRevisionNumber: row.currentRevisionNumber,
+      provenance: JSON.parse(row.provenanceJson || "{}"),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+    const revisions = (revisionsResult.results || []).map((revision) => ({
+      id: revision.id,
+      revisionNumber: revision.revisionNumber,
+      snapshot: JSON.parse(revision.snapshotJson),
+      changeReason: revision.changeReason,
+      createdAt: revision.createdAt,
+      createdByEmail: revision.createdByEmail || null,
+    }));
+
+    return json({ ok: true, evidence, revisions, revisionLimit: 50 });
+  } catch {
+    return json({ ok: false, error: "database_unavailable" }, 503);
+  }
+}
+
 async function handlePersonEvidence(request, env, url, personId) {
   if (request.method !== "GET") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET" });
@@ -509,6 +566,11 @@ async function handleAdmin(request, env, ctx, url) {
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "evidence") {
     return handlePersonEvidence(request, env, url, segments[4]);
+  }
+
+  if (segments.length === 7 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "evidence" && segments[6]) {
+    return handleEvidenceDetail(request, env, segments[4], segments[6]);
   }
 
   if (segments.length === 5 && segments[1] === "api" && segments[2] === "admin" &&
