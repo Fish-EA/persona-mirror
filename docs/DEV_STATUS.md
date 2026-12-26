@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit db960ccbeb0fb1994d1e3910a7cd8eb9baf4ac16，57 项测试全部通过，独立 HTML 构建通过。
+- 最新完整 CI：commit 44c7adec4be36be3884fc69b446905e6f63a693e，66 项测试全部通过，失败 0，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -15,11 +15,11 @@
 - 账户：Fish。
 - D1：persona-mirror-dev，区域 WNAM，UUID：a3f4a68f-6804-497a-8ae2-e62051468ced。
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
-- 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
+- 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。\n- 迁移 0003 已执行，checksum：sha256:5b538e966264db4c541bd2362d5d4a75a5b919e235407abe3c1f6eb341b67f8c。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：a32950d6-ea07-4631-888c-1a05b60e5537。
-- 当前 Deployment ID：85df02ba-4894-4286-aac3-ff7e066c1874，流量比例 100%。
-- 当前模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
+- 当前生效 Worker Version ID：b8e4dc5a-a12f-433d-80ce-404e6bcef3a1（Version Number 14）。
+- 当前 Deployment ID：48efc58d-a5c4-41bc-a809-08cbc3911690，流量比例 100%。
+- 当前模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs、ingestion/manifest.mjs。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
 - workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
@@ -56,20 +56,33 @@
 - UI 保存后刷新人物列表、待核验计数、证据列表和详情；同一时刻的不同 ISO 时间写法不会生成虚假 revision。
 - UI 通过 DOM textContent 写入数据，不使用档案/证据数据构造 innerHTML；快速连续搜索的旧请求不会覆盖新结果。
 - 证据搜索框的 Enter 不会触发人物编辑表单提交。
-- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId；POST /api/admin/people/:personId/evidence/:evidenceId/revisions。
+- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId；POST /api/admin/people/:personId/evidence/:evidenceId/revisions；GET/POST /api/admin/people/:personId/imports。
 - 档案归档为软归档，不删除关联证据或人格历史；档案编辑只允许修改名称和备注。
-- 最新 CI 为 57 项测试全部通过；覆盖管理员鉴权、页面/资源认证、CSP、档案管理、CSRF Origin 校验、证据筛选/分页/详情、追加式校正、状态流转、理由必填、原始快照补录、审计、历史一致性与独立 HTML 构建。
+- 最新 CI 为 66 项测试全部通过、0 失败；除原有管理员/档案/证据工作流外，新增导入清单 MIME/大小/文件名校验、SHA-256 格式、重复指纹、对象键净化、幂等注册、冲突重试、跨源拒绝、归档人物保护及独立 HTML 构建。
 
 ## 真实 D1 验证边界
 
-- 已用 Cloudflare D1 API 只读核对两条 migration ledger 记录、核心表结构，以及人物/人格/证据 API 涉及的 SQL 查询。
+- 已用 Cloudflare D1 API 只读核对三条 migration ledger 记录、核心表结构，以及人物/人格/证据/导入 API 涉及的 SQL 查询。
 - 档案列表、人格档案列表、证据核验汇总、证据列表/筛选/分页、证据详情和修订快照查询均在真实 D1 上成功执行；探测使用不存在的临时 ID，未读取个人资料。
 - 证据详情和修订快照的只读查询均为 0 行写入，changed_db=false。
 - 校正事务的 UPDATE evidence_items、baseline revision INSERT、新 revision INSERT、audit_log INSERT 四类 SQL 已在真实 D1 上使用 EXPLAIN 成功解析；每次均 changed_db=false、rows_written=0。未对真实 D1 执行写入事务。
-- 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、evidence_revisions=0、audit_log=0、admin_users=0。
-- 本轮没有新增/修改 D1 migration，也没有写入、创建或删除任何真实人物、证据、revision、管理员或审计记录。
+- 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、evidence_revisions=0、audit_log=0、admin_users=0、ingestion_jobs=0、ingestion_file_manifest=0、ingestion_job_events=0。
+- 本轮新增并应用了编号 migration 0003（只新增导入任务字段、清单/事件表、索引和触发器）；没有创建真实人物、导入任务、文件清单、证据、revision 或管理员业务记录。migration ledger 记录为版本 0003。
 - 真实 D1 CRUD/审计端到端、浏览器 UI 交互和 Access 登录流程尚未完成，因为 workers.dev、Preview、Routes、Custom Domain 与 DNS 仍关闭，没有可访问的浏览器入口。
 - 不为测试擅自开启 workers.dev、Preview 或 DNS；后续如需浏览器联调，应先取得明确授权并保持 Access Owner-only 保护。
+
+## 导入清单与任务登记（已实现并部署；尚非真实文件上传）
+
+- 已新增并应用 D1 migration 0003：扩展 ingestion_jobs 幂等指纹、最大尝试次数、可执行时间、运行租约/错误/取消时间字段；新增 ingestion_file_manifest 与 ingestion_job_events。
+- 清单元数据与任务事件保留审计；文件清单身份字段不可原地修改，事件表禁止 UPDATE/DELETE，文件记录采用软删除。
+- 管理 API：POST /api/admin/people/:personId/imports 创建导入登记；GET 同路径列出该人物最近导入任务。
+- 每个任务最多 10 个文件；单文件上限 50 MiB；单任务合计上限 100 MiB；MIME 类型按来源类型白名单校验；文件名拒绝路径分隔符和控制字符。
+- 要求小写 SHA-256；同一请求内重复 hash 拒绝；同一人物已有活动 hash 返回 409；按人物 + 任务类型 + idempotencyKey 保证重复提交不重复建任务，并比较 request_sha256 防止同一 key 被用于不同清单。
+- 新任务、文件清单、created 事件与审计日志在单个 D1 batch 中创建；新登记状态为 queued / pending_upload。API 明确返回 uploadEnabled=false。
+- 导入清单 API 使用现有 Cloudflare Access、Owner 邮箱白名单、Origin 校验、8 KB JSON 限制和每管理员每小时 40 次写入限制。
+- CI：commit 44c7adec4be36be3884fc69b446905e6f63a693e，66/66 通过；独立 HTML 构建通过。
+- 真实 D1 已应用 0003 并核对 checksum、列、表、索引与触发器；导入相关业务表均为 0 行。八类查询/写入 SQL 使用 EXPLAIN 成功解析，全部 changed_db=false、rows_written=0。
+- 当前明确尚未实现：签名上传 URL、实际 Tigris PUT/GET/DELETE、对象存在性/实际字节数/MIME/哈希二次校验、上传完成确认、文件删除/保留 API、后台任务消费/租约续期/失败重试、文本解析和 OCR。不能将 pending_upload 表述为已上传。
 
 ## AI 岗位调度
 
