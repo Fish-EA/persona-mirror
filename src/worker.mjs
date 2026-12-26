@@ -307,7 +307,7 @@ async function handlePersonArchive(request, env, admin, url, personId, action) {
   try {
     const existing = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
       .bind(personId).first();
-    if (!existing) return notFound();
+    if (!existing) return json({ ok: false, error: "archive_person_record_not_found" }, 404);
 
     const restoring = action === "restore";
     if (restoring && !existing.archivedAt) {
