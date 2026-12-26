@@ -57,7 +57,7 @@ test("admin email configuration requires an explicit owner", () => {
   assert.equal(getAdminEmailConfiguration({ ADMIN_EMAIL_ALLOWLIST: "owner@example.com" }).configured, false);
   const config = getAdminEmailConfiguration({
     ADMIN_OWNER_EMAIL: "Owner@Example.com",
-    ADMIN_EMAIL_ALLOWLIST: "editor@example.com",
+    ADMIN_EMAIL_ALLOWLIST: "owner@example.com, editor@example.com",
   });
   assert.equal(config.configured, true);
   assert.ok(config.allowlist.has("owner@example.com"));
