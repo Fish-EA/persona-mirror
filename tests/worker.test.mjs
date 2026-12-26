@@ -462,6 +462,76 @@ test("evidence list rejects invalid filters, cursors, and limits", async () => {
   }
 });
 
+test("admin can read an evidence item with context and immutable revision history", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-detail", display_name: "证据详情人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.evidence.push(
+    {
+      id: "evidence-detail", person_id: "person-detail", source_type: "chat_image",
+      speaker: "本人", excerpt: "先观察一下再回答", context_text: "完整对话上下文",
+      occurred_at: "2026-12-20T10:00:00.000Z", verification_state: "corrected",
+      current_revision_number: 2,
+      provenance_json: JSON.stringify({ importName: "conversation-01.png", page: 3 }),
+      created_at: "2026-12-26T10:00:00.000Z", updated_at: "2026-12-26T11:00:00.000Z",
+      deleted_at: null,
+    },
+    {
+      id: "evidence-deleted-detail", person_id: "person-detail", source_type: "chat_text",
+      speaker: "本人", excerpt: "不应显示", context_text: "",
+      verification_state: "rejected", created_at: "2026-12-26T10:01:00.000Z",
+      updated_at: "2026-12-26T10:01:00.000Z", deleted_at: "2026-12-26T10:02:00.000Z",
+    },
+  );
+  DB.state.evidenceRevisions.push(
+    {
+      id: "revision-1", evidence_id: "evidence-detail", revision_number: 1,
+      snapshot_json: JSON.stringify({ excerpt: "先观察一下再回答", verificationState: "unreviewed" }),
+      change_reason: "初次导入", created_at: "2026-12-26T10:00:00.000Z",
+      created_by_email: "owner@example.com",
+    },
+    {
+      id: "revision-2", evidence_id: "evidence-detail", revision_number: 2,
+      snapshot_json: JSON.stringify({ excerpt: "先观察一下再回答", verificationState: "corrected" }),
+      change_reason: "人工核对", created_at: "2026-12-26T11:00:00.000Z",
+      created_by_email: "owner@example.com",
+    },
+  );
+
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-detail/evidence/evidence-detail"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.evidence.contextText, "完整对话上下文");
+  assert.deepEqual(body.evidence.provenance, { importName: "conversation-01.png", page: 3 });
+  assert.equal(body.evidence.currentRevisionNumber, 2);
+  assert.deepEqual(body.revisions.map((revision) => revision.revisionNumber), [2, 1]);
+  assert.equal(body.revisions[0].changeReason, "人工核对");
+  assert.equal(body.revisions[0].snapshot.verificationState, "corrected");
+  assert.equal(body.revisions[0].createdByEmail, "owner@example.com");
+
+  let missing = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/wrong-person/evidence/evidence-detail"),
+    env,
+    ownerContext,
+  );
+  assert.equal(missing.status, 404);
+
+  missing = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-detail/evidence/evidence-deleted-detail"),
+    env,
+    ownerContext,
+  );
+  assert.equal(missing.status, 404);
+});
+
 test("admin can edit a person and the change is audited", async () => {
   const DB = makeDb();
   const env = envFor(DB);
@@ -616,17 +686,23 @@ test("owner can load the collection room and its same-origin assets with a stric
   const script = await response.text();
   assert.match(script, /\/api\/admin\/people/);
   assert.match(script, /\/evidence\?/);
+  assert.match(script, /\/evidence\//);
   assert.match(script, /loadEvidence/);
+  assert.match(script, /openEvidenceDetail/);
   assert.match(script, /evidence-search.*addEventListener/);
   assert.match(script, /event\.preventDefault\(\)/);
+  assert.match(script, /evidenceDetailDialog/);
   assert.match(script, /listRequestId/);
   assert.match(script, /Ignore stale responses/);
   assert.match(script, /textContent/);
   assert.doesNotMatch(script, /innerHTML/);
   assert.match(html, /id="evidence-list"/);
-  assert.match(await (await worker.fetch(
+  assert.match(html, /id="evidence-detail-dialog"/);
+  const css = await (await worker.fetch(
     new Request("https://dev.example.test/admin/styles.css"), env, ownerContext
-  )).text(), /\.evidence-card/);
+  )).text();
+  assert.match(css, /\.evidence-card/);
+  assert.match(css, /\.revision-item/);
 });
 
 test("collection room rejects unsupported methods", async () => {
