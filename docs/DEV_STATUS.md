@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 693e92a44514199902fc7f9d62647e4d60467fdc，GitHub Actions run 52007232327 成功；全部测试与独立 HTML 构建均通过。
+- 最新完整 CI：commit 438a63acca06060ed47c761fad379197885e9461，GitHub Actions run 52007639476 成功；全部测试与独立 HTML 构建均通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -19,9 +19,9 @@
 - 迁移 0004 已执行，checksum：sha256:42dc74751d14e29eace53207e0091865dc64942e9a713ef085b51c5f4ba3fae2。
 - 迁移 0005 已执行，checksum：sha256:2a54a20df790b987bfcae5e13554d22ccc975fef2b21c161b5dd08d49b2b8a5e。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：5915fa51-1d84-4355-97cb-cc65f5a0798e（Version Number 20）。
-- 当前 Deployment ID：c87bbd86-3f68-4bac-8936-2bebe99a5bf8，流量比例 100%。20 号版本已接替旧版本成为当前生效版本。
-- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、admin/assets.mjs、ingestion/manifest.mjs、ingestion/jobs.mjs、ingestion/extract.mjs、ingestion/processor.mjs、ingestion/deletions.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs。版本 20 还包含原始资料逐文件删除、待清理重试、文件级追加事件和定时清理。
+- 当前生效 Worker Version ID：5266d330-49c1-4d6f-9adc-bf53084b4b4d（Version Number 21）。
+- 当前 Deployment ID：0c69d409-82f1-4564-a99f-1d34dcd9ec81，流量比例 100%。21 号版本已接替旧版本成为当前生效版本。
+- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、admin/assets.mjs、ingestion/manifest.mjs、ingestion/jobs.mjs、ingestion/extract.mjs、ingestion/processor.mjs、ingestion/deletions.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs。版本 21 还包含原始资料逐文件删除、待清理重试、文件级追加事件、定时清理，以及导入任务/文件状态与清理错误提示修正。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
 - Cron Trigger：*/5 * * * *（UTC）。scheduled() 依次重试待清理原始文件、回收过期导入租约，再最多领取并处理 1 个已上传的可处理资料任务；复用 D1 记录，不是独立 Cloudflare Queues 服务。实际 Cron 执行尚未通过运行日志确认。
@@ -125,7 +125,8 @@
 - 采集室导入记录显示已删除/清理中的文件，并为活动文件提供逐文件删除操作。界面明确提示：只删除原始对象，不删除已提取的证据片段和历史修订。
 - CI：commit 693e92a44514199902fc7f9d62647e4d60467fdc，run 52007232327 成功；覆盖成功删除、删除失败的重试登记、跨源保护、运行任务保护及原有所有测试；独立 HTML 构建通过。
 - 真实 D1 已应用并登记 migration 0005；10 条删除/重试核心 SELECT/UPDATE/INSERT SQL 均用 EXPLAIN 验证，rows_written=0、changed_db=false。people、ingestion_jobs、ingestion_file_manifest、ingestion_job_events、ingestion_file_events、storage_objects、evidence_items、evidence_revisions、audit_log、admin_users 当前均为 0 行。
-- Worker Version 20（ID：5915fa51-1d84-4355-97cb-cc65f5a0798e）及 Deployment c87bbd86-3f68-4bac-8936-2bebe99a5bf8 已部署，流量 100%。D1 与 8 个 secret_text binding、兼容日期、standard usage model、10% 日志/追踪采样保持不变。
+- Worker Version 21（ID：5266d330-49c1-4d6f-9adc-bf53084b4b4d）及 Deployment 0c69d409-82f1-4564-a99f-1d34dcd9ec81 已部署，流量 100%。D1 与 8 个 secret_text binding、兼容日期、standard usage model、10% 日志/追踪采样保持不变。
+- 导入任务状态显示已统一为后端真实状态 queued/running/succeeded/failed/cancelled，并能显示安全失败原因与原始文件清理重试提示。
 - 尚未做真实 Tigris PUT/GET/DELETE 网络验收，也没有通过受 Access 保护的浏览器入口进行端到端测试；workers.dev 与 Preview 仍关闭。模拟 S3 测试不代表真实存储网络测试。
 
 ## AI 岗位调度
