@@ -33,7 +33,7 @@ function notFound() {
 async function consumeWriteLimit(DB, adminId) {
   const now = new Date().toISOString();
   const cutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const row = await DB.prepare(\`
+  const row = await DB.prepare(`
     INSERT INTO api_rate_limits (rate_key, window_started_at, request_count, updated_at)
     VALUES (?, ?, 1, ?)
     ON CONFLICT(rate_key) DO UPDATE SET
@@ -47,7 +47,7 @@ async function consumeWriteLimit(DB, adminId) {
       END,
       updated_at = excluded.updated_at
     RETURNING request_count
-  \`).bind("admin-write:" + adminId, now, now, cutoff, cutoff).first();
+  `).bind("admin-write:" + adminId, now, now, cutoff, cutoff).first();
 
   return Number(row?.request_count || 0) <= 40;
 }
