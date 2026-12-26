@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 15ccead167195bb5b0a6c21719664add53870cdc，52 项测试全部通过，独立 HTML 构建通过。
+- 最新完整 CI：commit 0ec5d9c819fbd37292742fc3e6e110c229538f15，52 项测试全部通过，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -17,8 +17,8 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：a33e835d-86b8-480b-b716-1c9976986c2e。
-- 当前 Deployment ID：6e06eaee-83b6-40a6-9eca-92dc29ac68f8，流量比例 100%。
+- 当前生效 Worker Version ID：c6358876-6700-4489-9bc6-a73ff744b79f。
+- 当前 Deployment ID：e0b6a569-ef21-47c5-9517-f59a391e4f77，流量比例 100%。
 - 本次上传模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
