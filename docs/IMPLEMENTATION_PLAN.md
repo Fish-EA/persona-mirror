@@ -28,7 +28,7 @@
 
 ## 阶段 2：管理员档案工作台与「采集室」
 
-### 已完成于开发分支（尚未部署）
+### 已实现并部署到开发 Worker（端到端验收待完成）
 
 - 受保护的档案列表 API 支持文本搜索、归档筛选和最多 100 条结果。
 - 单档案详情 API 返回基本信息、关联人格档案和证据核验状态汇总。
@@ -37,18 +37,22 @@
 - 编辑、归档、恢复写入 append-only 审计日志。
 - 写入仍受同源校验、请求体限制和每管理员每小时 40 次限制。
 - 当前没有新增数据库迁移；现有 D1 schema 已包含所需人物/人格/证据/审计表。
-- CI：46 项测试全部通过，独立 HTML 构建通过。
-- 以上是仓库代码和模拟 D1 的测试结论；真实 D1 验证、Cloudflare Worker 部署和浏览器登录端到端验收仍未完成。
+- CI：49 项测试全部通过，独立 HTML 构建通过。
+- 已上传并部署至 persona-mirror-dev-api：Version ID 6861479d-c55d-4d4f-95d9-e32b806fcf4b，Deployment ID 27108b84-5251-4181-908a-a120b907fa6b，流量比例 100%。
+- 上传保留了 D1 与所有 8 个 secret_text 绑定；复核 DB 仍指向既有开发 D1，原有 10% 日志/追踪采样、查询字符串脱敏与兼容日期保持不变。
+- Worker-level Cloudflare Access 与 Owner-only 策略仍关联同一 Worker；workers.dev、Preview、Custom Domain、Routes 和 DNS 仍关闭，没有对外可访问入口。
+- 上述 CI 仍是模拟 D1 环境测试；真实 D1 CRUD/审计端到端、浏览器 UI 和 Access 登录流程尚未验收。
 
 ### 下一步
 
-- 已完成独立「采集室」页面，源码位于 src/admin/assets.mjs，由同一 Worker 路由提供 /admin、/admin/styles.css 和 /admin/app.js；没有修改 public/index.html。
+- 独立「采集室」页面已部署，源码位于 src/admin/assets.mjs，由同一 Worker 路由提供 /admin、/admin/styles.css 和 /admin/app.js；没有修改 public/index.html。
 - 页面和每个静态资源请求都会再次校验 Cloudflare Access 身份与应用层 Owner 白名单；使用严格同源 CSP、no-store、noindex，不依赖第三方脚本。
 - 当前界面支持移动端档案列表、搜索、新建、详情、编辑、软归档与恢复；列表展示档案/证据计数和待核验数。
 - UI 通过文本节点写入数据，不把档案内容注入 innerHTML；归档确认会说明不会删除历史证据。
-- 当前最新 CI：49 项测试全部通过，独立 HTML 构建通过。
-- 上述是开发分支代码和模拟 D1 测试结果；当前 Cloudflare Worker 尚未部署本轮变更，真实 D1 联调与浏览器端交互验收仍待完成。
-- 下一步：先 review 新增 Worker UI 路由和打包资源，再用受控方式更新开发 Worker（不启用 workers.dev、Preview、DNS 或自定义域名），验证 Access、真实 D1 档案 CRUD/归档恢复与审计记录。
+- 当前最新代码测试：49 项测试全部通过，独立 HTML 构建通过。测试覆盖页面与静态资源的认证边界、CSP 和基础内容，但不等于浏览器交互验收。
+- 新 Worker 版本部署成功且 100% 生效；D1 和 8 个 Secret 绑定、日志/追踪设置及 Worker-level Access 策略均已复核保留。
+- 因 workers.dev、Preview、Custom Domain、Routes 和 DNS 均关闭，当前没有可用浏览器入口；真实 D1 CRUD/审计端到端和 Access 登录仍未完成。
+- 下一步：在确认可用且明确授权的 Access 保护测试入口后，完成浏览器登录、移动端交互、真实 D1 CRUD/归档恢复与审计检查；不为测试擅自打开 workers.dev、Preview 或 DNS。
 - 之后扩展证据列表、导入任务、人工校正、人格版本比较与发布功能。
 
 ## AI 岗位调度
