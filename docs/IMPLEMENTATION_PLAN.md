@@ -42,8 +42,8 @@
 - 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果。
 - 管理 API 支持档案 CRUD（软归档/恢复）及按人物读取证据列表；编辑/归档/恢复写入 append-only audit_log。
 - 档案编辑只允许修改显示名称与备注；证据原始内容与历史 revision 不可变。
-- 最新 CI：commit 15ccead167195bb5b0a6c21719664add53870cdc，52 项测试全部通过，独立 HTML 构建通过。
-- 当前 Cloudflare 生效 Worker Version ID：a33e835d-86b8-480b-b716-1c9976986c2e；Deployment ID：6e06eaee-83b6-40a6-9eca-92dc29ac68f8，流量比例 100%。
+- 最新 CI：commit 0ec5d9c819fbd37292742fc3e6e110c229538f15，52 项测试全部通过，独立 HTML 构建通过。
+- 当前 Cloudflare 生效 Worker Version ID：c6358876-6700-4489-9bc6-a73ff744b79f；Deployment ID：e0b6a569-ef21-47c5-9517-f59a391e4f77，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
 
