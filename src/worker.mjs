@@ -300,6 +300,88 @@ async function handlePerson(request, env, admin, url, personId) {
   }
 }
 
+async function handlePersonEvidence(request, env, url, personId) {
+  if (request.method !== "GET") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET" });
+  }
+
+  const verificationState = (url.searchParams.get("state") || "").trim();
+  const allowedStates = new Set(["unreviewed", "verified", "corrected", "rejected"]);
+  if (verificationState && !allowedStates.has(verificationState)) {
+    return json({ ok: false, error: "invalid_evidence_verification_state" }, 400);
+  }
+
+  const rawLimit = url.searchParams.get("limit");
+  const limit = rawLimit === null ? 50 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return json({ ok: false, error: "evidence_limit_must_be_1_to_100" }, 400);
+  }
+
+  const search = (url.searchParams.get("q") || "").trim().slice(0, 80);
+  const rawCursor = url.searchParams.get("cursor");
+  let cursorCreatedAt = "";
+  let cursorId = "";
+  if (rawCursor !== null) {
+    const splitAt = rawCursor.indexOf("|");
+    if (rawCursor.length > 256 || splitAt < 1 || splitAt === rawCursor.length - 1) {
+      return json({ ok: false, error: "invalid_evidence_cursor" }, 400);
+    }
+    cursorCreatedAt = rawCursor.slice(0, splitAt);
+    cursorId = rawCursor.slice(splitAt + 1);
+    if (!Number.isFinite(Date.parse(cursorCreatedAt)) || cursorId.length > 128) {
+      return json({ ok: false, error: "invalid_evidence_cursor" }, 400);
+    }
+  }
+
+  try {
+    const person = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
+      .bind(personId).first();
+    if (!person) return notFound();
+
+    let sql = [
+      "SELECT e.id, e.source_type AS sourceType, e.speaker,",
+      "substr(e.excerpt, 1, 360) AS excerptPreview,",
+      "e.occurred_at AS occurredAt, e.verification_state AS verificationState,",
+      "e.current_revision_number AS currentRevisionNumber,",
+      "e.created_at AS createdAt, e.updated_at AS updatedAt,",
+      "(SELECT COUNT(*) FROM evidence_revisions er WHERE er.evidence_id = e.id) AS revisionCount",
+      "FROM evidence_items e WHERE e.person_id = ? AND e.deleted_at IS NULL",
+    ].join(" ");
+    const params = [personId];
+
+    if (verificationState) {
+      sql += " AND e.verification_state = ?";
+      params.push(verificationState);
+    }
+    if (search) {
+      sql += " AND instr(lower(e.speaker || ' ' || e.excerpt || ' ' || e.context_text), lower(?)) > 0";
+      params.push(search);
+    }
+    if (rawCursor !== null) {
+      sql += " AND (e.created_at < ? OR (e.created_at = ? AND e.id < ?))";
+      params.push(cursorCreatedAt, cursorCreatedAt, cursorId);
+    }
+
+    sql += " ORDER BY e.created_at DESC, e.id DESC LIMIT ?";
+    params.push(limit + 1);
+
+    const result = await env.DB.prepare(sql).bind(...params).all();
+    const rows = result.results || [];
+    const hasMore = rows.length > limit;
+    const evidence = rows.slice(0, limit);
+    const last = evidence[evidence.length - 1];
+
+    return json({
+      ok: true,
+      evidence,
+      nextCursor: hasMore && last ? last.createdAt + "|" + last.id : null,
+      limit,
+    });
+  } catch {
+    return json({ ok: false, error: "database_unavailable" }, 503);
+  }
+}
+
 async function handlePersonArchive(request, env, admin, url, personId, action) {
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
@@ -422,6 +504,11 @@ async function handleAdmin(request, env, ctx, url) {
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && ["archive", "restore"].includes(segments[5])) {
     return handlePersonArchive(request, env, admin, url, segments[4], segments[5]);
+  }
+
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "evidence") {
+    return handlePersonEvidence(request, env, url, segments[4]);
   }
 
   if (segments.length === 5 && segments[1] === "api" && segments[2] === "admin" &&
