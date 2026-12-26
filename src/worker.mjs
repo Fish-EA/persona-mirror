@@ -908,7 +908,7 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
       "JOIN ingestion_jobs j ON j.id = f.job_id AND j.status NOT IN ('cancelled')",
       "WHERE f.id = ? AND f.person_id = ? AND f.deleted_at IS NULL LIMIT 1",
-    ].join(" ").bind(fileId, personId).first();
+    ].join(" ")).bind(fileId, personId).first();
 
     if (!file) return notFound();
 
