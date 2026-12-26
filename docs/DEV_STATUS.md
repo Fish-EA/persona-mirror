@@ -7,32 +7,29 @@
 - 仓库：`Fish-EA/persona-mirror`（用户自己的 Fork）。
 - 开发分支：`feature/cloud-foundation`。
 - 上游仓库未写入；`main` 未修改。
-- GitHub Actions 已加入自动测试与独立 HTML 构建工作流。
-- 后续所有数据库结构改动追加新的 `migrations/*.sql`，已应用迁移不直接修改。
+- GitHub Actions 自动运行原有测试、AI 岗位路由测试、对象存储测试和独立 HTML 构建；最近一轮成功。
+- 数据库结构通过编号迁移及 SHA-256 checksum 管理；已经应用的迁移不修改，后续追加新迁移。
 
 ## Cloudflare 开发资源
 
 - 账户：Fish。
 - D1：`persona-mirror-dev`，区域 WNAM。
-- 初始迁移：`0001_cloud_foundation.sql`，已执行。
-- 迁移结果：管理员/会话、人员档案、人格版本、证据版本、AI 模型目录/岗位映射、对象存储元数据、导入任务、分享链接/问卷提交、审计日志等表均已创建。
-- 不可变保护：人格修订、证据修订、审计日志有 UPDATE/DELETE 防护触发器。
-- Worker：`persona-mirror-dev-api`，已部署，绑定上述 D1。
-- Worker 当前仅开放代码中的健康检查处理逻辑；`workers.dev` 子域名与预览子域名均已关闭，无 DNS 或域名路由。
-- 私有 API、管理员登录、模型调用与正式业务接口尚未开放；认证完成并测试前不允许添加公网入口。
-- R2 未启用，未创建 R2 Bucket。
+- 初始迁移：`0001_cloud_foundation.sql`，已执行并登记 SHA-256 checksum。
+- Worker：`persona-mirror-dev-api`，已部署并绑定开发 D1。
+- Worker 的 `workers.dev` 和 Preview 子域名已关闭；没有 DNS 或域名路由。
+- Worker 当前仅实现健康检查；管理员 API、模型 API、预签名上传/下载 API 尚未开放。
+
+## 版本恢复
+
+1. 代码：Git commits / feature branches。
+2. Schema：numbered SQL migrations + checksum ledger。
+3. 单个档案：append-only persona/evidence revisions；恢复时创建新的 restore revision。
+4. 整库：D1 Time Travel。当前 Workers Free 计划窗口为 7 天，恢复会覆盖目标时间点之后的数据。
 
 ## 对象存储
 
-- 候选：Tigris S3-compatible Storage。
-- 代码已增加 provider-neutral 配置读取。
-- 尚未创建 Tigris 账户/Bucket，尚未设置任何密钥；对象上传接口尚未开放。
-- 配置时只将访问密钥放在 Worker Secrets，不提交到 Git、不放进 D1、不暴露到浏览器。
-
-## 恢复策略
-
-1. 代码：Git commit / branch，功能阶段验收后才合并。
-2. 数据库结构：编号迁移与 `schema_migrations`。
-3. 单个档案：新增不可变 revisions，恢复时创建新的 restore revision。
-4. 整库：D1 Time Travel（Free 计划保留 7 天；整库恢复会覆盖恢复点之后写入的数据）。
-5. 原始文件：采用不可覆盖对象键；后续配置外部对象存储后，应增加独立导出/备份流程。
+- 选择：Tigris S3-compatible Object Storage。
+- 官方免费层（检查日期 2026-12-26）：每月 5 GB Standard、10k Class A、100k Class B、无出网费用；官方标注无需信用卡开始。
+- 代码：provider configuration + AWS SigV4 presigned GET/PUT 已实现并测试。
+- 尚未建立 Tigris 账户、Bucket 或访问密钥；尚无对象或真实聊天资料。
+- 接入真实资料前必须完成管理员/分享链接鉴权、文件大小限制、MIME/哈希验证、日志脱敏和删除策略。
