@@ -22,7 +22,7 @@ function cleanFilename(value) {
     filename.length > 255 ||
     filename === "." ||
     filename === ".." ||
-    /[\\/\\\\\\x00-\\x1f\\x7f]/.test(filename)
+    filename.includes("/") || filename.includes("\\\\") ||\n    [...filename].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
   ) return null;
   return filename;
 }
