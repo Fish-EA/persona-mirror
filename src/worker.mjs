@@ -260,7 +260,7 @@ async function handlePerson(request, env, admin, url, personId) {
     const existing = await env.DB.prepare(
       PERSON_SELECT + " WHERE p.id = ? AND p.archived_at IS NULL LIMIT 1",
     ).bind(personId).first();
-    if (!existing) return json({ ok: false, error: "person_record_not_found" }, 404);
+    if (!existing) return notFound();
 
     if (!await consumeWriteLimit(env.DB, admin.id)) {
       return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
@@ -307,7 +307,7 @@ async function handlePersonArchive(request, env, admin, url, personId, action) {
   try {
     const existing = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
       .bind(personId).first();
-    if (!existing) return json({ ok: false, error: "archive_person_record_not_found" }, 404);
+    if (!existing) return notFound();
 
     const restoring = action === "restore";
     if (restoring && !existing.archivedAt) {
@@ -377,7 +377,7 @@ async function handleAdmin(request, env, ctx, url) {
     return handlePerson(request, env, admin, url, segments[4]);
   }
 
-  return json({ ok: false, error: "admin_route_not_found" }, 404);
+  return notFound();
 }
 
 export default {
