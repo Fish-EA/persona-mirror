@@ -24,8 +24,8 @@
 
 - 仓库：`Fish-EA/persona-mirror`（用户自己的 Fork）。
 - 当前开发分支：`feature/cloud-foundation`。
-- 本次核对的分支 HEAD：`c09fd31a954056f5b94ede0f70aa4cedc3a333e5`。
-- HEAD 提交：`docs: update file deletion stage to worker 21`。
+- Version 21 功能阶段的文档基线提交：`c09fd31a954056f5b94ede0f70aa4cedc3a333e5`（`docs: update file deletion stage to worker 21`）。
+- 本交接文件已另行提交到同一分支；接手时仍须重新读取最新分支 HEAD，不要把本文件中的历史 SHA 当作永远不变的分支头。
 - 对应 GitHub Actions：run `52007806841`，状态 `completed / success`。
 - `main` 没有被本轮工作修改；没有向上游仓库提交，没有创建 PR，也没有合并。
 - Worker 源码位于 `src/`；D1 迁移位于 `migrations/`；测试位于 `tests/`；阶段记录位于 `docs/`。
