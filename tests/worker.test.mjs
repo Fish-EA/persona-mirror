@@ -316,6 +316,116 @@ test("admin can search people and read profile and evidence summaries", async ()
   });
 });
 
+test("admin can browse evidence with verification filters, keyset pagination, and revision counts", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-evidence", display_name: "证据测试人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.evidence.push(
+    {
+      id: "evidence-1", person_id: "person-evidence", source_type: "chat_text",
+      speaker: "本人", excerpt: "喜欢先观察再做决定", context_text: "访谈片段",
+      occurred_at: "2026-12-20T10:00:00.000Z", verification_state: "unreviewed",
+      current_revision_number: 1, created_at: "2026-12-26T10:00:00.000Z",
+      updated_at: "2026-12-26T10:00:00.000Z", deleted_at: null,
+    },
+    {
+      id: "evidence-2", person_id: "person-evidence", source_type: "questionnaire",
+      speaker: "本人", excerpt: "遇到冲突时会先整理事实", context_text: "",
+      occurred_at: null, verification_state: "unreviewed",
+      current_revision_number: 2, created_at: "2026-12-26T10:02:00.000Z",
+      updated_at: "2026-12-26T10:02:00.000Z", deleted_at: null,
+    },
+    {
+      id: "evidence-3", person_id: "person-evidence", source_type: "manual_note",
+      speaker: "朋友", excerpt: "表达偏好较为克制", context_text: "",
+      occurred_at: null, verification_state: "unreviewed",
+      current_revision_number: 1, created_at: "2026-12-26T10:01:00.000Z",
+      updated_at: "2026-12-26T10:01:00.000Z", deleted_at: null,
+    },
+    {
+      id: "evidence-deleted", person_id: "person-evidence", source_type: "chat_text",
+      speaker: "本人", excerpt: "已删除条目", context_text: "",
+      verification_state: "unreviewed", created_at: "2026-12-26T10:04:00.000Z",
+      updated_at: "2026-12-26T10:04:00.000Z", deleted_at: "2026-12-26T10:05:00.000Z",
+    },
+    {
+      id: "evidence-other-person", person_id: "someone-else", source_type: "chat_text",
+      speaker: "本人", excerpt: "另一人物的资料", context_text: "",
+      verification_state: "unreviewed", created_at: "2026-12-26T10:03:00.000Z",
+      updated_at: "2026-12-26T10:03:00.000Z", deleted_at: null,
+    },
+  );
+  DB.state.evidenceRevisions.push(
+    { evidence_id: "evidence-2" },
+    { evidence_id: "evidence-2" },
+    { evidence_id: "evidence-3" },
+  );
+
+  let response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-evidence/evidence?state=unreviewed&limit=2"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const firstPage = await response.json();
+  assert.deepEqual(firstPage.evidence.map((item) => item.id), ["evidence-2", "evidence-3"]);
+  assert.equal(firstPage.evidence[0].revisionCount, 2);
+  assert.equal(firstPage.evidence[0].sourceType, "questionnaire");
+  assert.ok(firstPage.nextCursor);
+  assert.equal(Object.hasOwn(firstPage.evidence[0], "contextText"), false);
+
+  const query = new URLSearchParams({ state: "unreviewed", limit: "2", cursor: firstPage.nextCursor });
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-evidence/evidence?" + query.toString()),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const secondPage = await response.json();
+  assert.deepEqual(secondPage.evidence.map((item) => item.id), ["evidence-1"]);
+  assert.equal(secondPage.nextCursor, null);
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-evidence/evidence?q=偏好&state=unreviewed"),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const filtered = await response.json();
+  assert.deepEqual(filtered.evidence.map((item) => item.id), ["evidence-3"]);
+});
+
+test("evidence list rejects invalid filters, cursors, and limits", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-4", display_name: "测试档案", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+
+  const cases = [
+    ["/api/admin/people/person-4/evidence?state=unknown", "invalid_evidence_verification_state"],
+    ["/api/admin/people/person-4/evidence?limit=101", "evidence_limit_must_be_1_to_100"],
+    ["/api/admin/people/person-4/evidence?limit=0", "evidence_limit_must_be_1_to_100"],
+    ["/api/admin/people/person-4/evidence?cursor=invalid", "invalid_evidence_cursor"],
+  ];
+
+  for (const [path, expectedError] of cases) {
+    const response = await worker.fetch(
+      new Request("https://dev.example.test" + path),
+      env,
+      ownerContext,
+    );
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, expectedError);
+  }
+});
+
 test("admin can edit a person and the change is audited", async () => {
   const DB = makeDb();
   const env = envFor(DB);
