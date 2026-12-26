@@ -110,6 +110,18 @@ export const ADMIN_HTML = String.raw`<!doctype html>
     </form>
   </dialog>
 
+  <dialog class="dialog evidence-detail-dialog" id="evidence-detail-dialog" aria-labelledby="evidence-detail-title">
+    <div class="dialog-card">
+      <div class="dialog-head"><div><p class="eyebrow">EVIDENCE RECORD</p><h2 id="evidence-detail-title">证据详情</h2><p class="dialog-subtitle" id="evidence-detail-id"></p></div><button class="icon-button" type="button" data-close="evidence-detail-dialog" aria-label="关闭">×</button></div>
+      <div id="evidence-detail-tags" class="evidence-detail-tags"></div>
+      <section class="evidence-detail-block"><h3>原始片段</h3><pre id="evidence-detail-excerpt" class="evidence-detail-text"></pre></section>
+      <section class="evidence-detail-block"><h3>上下文</h3><pre id="evidence-detail-context" class="evidence-detail-text"></pre></section>
+      <section class="evidence-detail-block"><h3>来源信息</h3><pre id="evidence-detail-provenance" class="evidence-detail-text"></pre></section>
+      <section class="evidence-detail-block"><div class="section-title"><h3>历史修订</h3><span id="evidence-revision-count">0 条</span></div><div id="evidence-detail-revisions" class="evidence-revisions"></div></section>
+      <div class="dialog-actions"><button class="button light" type="button" data-close="evidence-detail-dialog">关闭</button></div>
+    </div>
+  </dialog>
+
   <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
 </body>
 </html>`;
@@ -260,6 +272,17 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .evidence-empty { color: #a2a79d; font-size: 11px; padding: 10px 2px; }
 .evidence-loading { color: #899187; font-size: 10px; padding: 10px 2px; }
 .evidence-load-more { width: 100%; margin-top: 8px; }
+.evidence-detail-dialog { width: min(700px,calc(100% - 24px)); }
+.evidence-detail-tags { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin: -5px 0 14px; }
+.evidence-detail-block { margin: 17px 0 0; }
+.evidence-detail-block h3 { color: #687166; font-size: 11px; font-weight: 650; margin: 0 0 8px; }
+.evidence-detail-text { margin: 0; border: 1px solid #eeeee8; border-radius: 7px; background: #fcfcfa; color: #51584f; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; max-height: 220px; overflow: auto; }
+.evidence-revisions { display: grid; gap: 8px; }
+.revision-item { border: 1px solid #eeeee8; border-radius: 7px; padding: 10px 11px; }
+.revision-item summary { cursor: pointer; color: #4c594d; font-size: 11px; font-weight: 600; }
+.revision-note { margin: 7px 0 0; color: #92988e; font-size: 10px; }
+.revision-json { margin-top: 8px; max-height: 260px; }
+.revision-empty { color: #a2a79d; font-size: 11px; padding: 8px 0; }
 .split-actions { justify-content: space-between; align-items: center; border-top: 1px solid #efeee9; margin-top: 18px; padding-top: 16px; }
 .split-actions > div { display: flex; gap: 8px; }
 .button.danger-quiet { background: #fff; border-color: #f0e2df; color: var(--red); }
@@ -317,6 +340,9 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
   .footer { padding: 14px 16px 17px; font-size: 8px; }
   .dialog-card { padding: 20px 17px; }
   .dialog-head h2 { font-size: 21px; }
+  .evidence-toolbar { grid-template-columns: minmax(0,1fr) 112px; gap: 6px; }
+  .evidence-toolbar input, .evidence-toolbar select { font-size: 9px; padding: 0 7px; }
+  .evidence-detail-text { max-height: 180px; }
   .toast-region { right: 12px; bottom: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -326,12 +352,13 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null };
+  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0 };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
   const createDialog = $("#create-dialog");
   const detailDialog = $("#detail-dialog");
+  const evidenceDetailDialog = $("#evidence-detail-dialog");
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -613,6 +640,10 @@ export const ADMIN_JS = String.raw`(() => {
       labels.append(element("span", "tag evidence-state " + (item.verificationState || "unreviewed"),
         evidenceStateLabels[item.verificationState] || "状态未知"));
       head.append(labels);
+      const detailButton = element("button", "row-button", "查看详情");
+      detailButton.type = "button";
+      detailButton.addEventListener("click", () => openEvidenceDetail(state.activePerson.id, item.id));
+      head.append(detailButton);
       card.append(head);
 
       const excerpt = item.excerptPreview || "（没有文字片段）";
@@ -626,6 +657,58 @@ export const ADMIN_JS = String.raw`(() => {
       card.append(meta);
       container.append(card);
     });
+  }
+
+  async function openEvidenceDetail(personId, evidenceId) {
+    const requestId = ++state.evidenceDetailRequestId;
+    try {
+      const result = await api(
+        "/api/admin/people/" + encodeURIComponent(personId) + "/evidence/" + encodeURIComponent(evidenceId),
+      );
+      if (requestId !== state.evidenceDetailRequestId || state.activePerson?.id !== personId) return;
+
+      const evidence = result.evidence;
+      const sourceLabel = evidenceSourceLabels[evidence.sourceType] || "其他来源";
+      const stateLabel = evidenceStateLabels[evidence.verificationState] || "状态未知";
+      $("#evidence-detail-title").textContent = sourceLabel + " · " + stateLabel;
+      $("#evidence-detail-id").textContent = evidence.id;
+
+      const tags = $("#evidence-detail-tags");
+      tags.replaceChildren();
+      tags.append(element("span", "tag", sourceLabel));
+      tags.append(element("span", "tag evidence-state " + evidence.verificationState, stateLabel));
+      if (evidence.speaker) tags.append(element("span", "tag", "发言人：" + evidence.speaker));
+      tags.append(element("span", "tag", "当前版本 " + evidence.currentRevisionNumber));
+      tags.append(element("span", "tag", "记录于 " + formatDate(evidence.createdAt)));
+      if (evidence.occurredAt) tags.append(element("span", "tag", "发生于 " + formatDate(evidence.occurredAt)));
+
+      $("#evidence-detail-excerpt").textContent = evidence.excerpt || "（没有原始文字片段）";
+      $("#evidence-detail-context").textContent = evidence.contextText || "（没有额外上下文）";
+      $("#evidence-detail-provenance").textContent = JSON.stringify(evidence.provenance || {}, null, 2);
+
+      const revisions = $("#evidence-detail-revisions");
+      revisions.replaceChildren();
+      $("#evidence-revision-count").textContent = result.revisions.length + " 条";
+      if (!result.revisions.length) {
+        revisions.append(element("p", "revision-empty", "尚无独立修订快照。"));
+      } else {
+        result.revisions.forEach((revision) => {
+          const item = element("details", "revision-item");
+          const summary = element("summary", "", "第 " + revision.revisionNumber + " 版 · " + formatDate(revision.createdAt));
+          item.append(summary);
+          const details = [];
+          if (revision.changeReason) details.push(revision.changeReason);
+          if (revision.createdByEmail) details.push("操作人：" + revision.createdByEmail);
+          item.append(element("p", "revision-note", details.join(" · ") || "未填写修订说明"));
+          item.append(element("pre", "evidence-detail-text revision-json", JSON.stringify(revision.snapshot, null, 2)));
+          revisions.append(item);
+        });
+      }
+
+      evidenceDetailDialog.showModal();
+    } catch (error) {
+      if (requestId === state.evidenceDetailRequestId) toast(error.message, true);
+    }
   }
 
   async function loadEvidence(reset) {
@@ -729,7 +812,11 @@ export const ADMIN_JS = String.raw`(() => {
   $("#evidence-load-more").addEventListener("click", () => loadEvidence(false));
   detailDialog.addEventListener("close", () => {
     state.evidenceRequestId += 1;
+    state.evidenceDetailRequestId += 1;
     state.activePerson = null;
+  });
+  evidenceDetailDialog.addEventListener("close", () => {
+    state.evidenceDetailRequestId += 1;
   });
   $("#refresh-button").addEventListener("click", loadPeople);
   $("#show-archived").addEventListener("change", (event) => {
@@ -755,6 +842,11 @@ export const ADMIN_JS = String.raw`(() => {
       $("#search-input").focus();
     }
     if (event.key === "Escape") {
+      if (evidenceDetailDialog.open) {
+        event.preventDefault();
+        evidenceDetailDialog.close();
+        return;
+      }
       if (createDialog.open) createDialog.close();
       if (detailDialog.open) detailDialog.close();
     }
