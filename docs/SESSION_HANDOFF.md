@@ -138,6 +138,15 @@ Cloudflare 账户名称：`Fish`
 
 完整设计见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。该文件是政策与设计草案，不代表已经实现。
 
+**2026-12-27 第一轮只读数据盘点已完成：**
+- 当前 Worker 管理 API 的人物写入入口、定时任务写入路径、D1 关联表和 audit_log target_type 对应关系已盘点。
+- 当前 Worker 没有 public share / survey submit 路由；`share_links` 与 `survey_submissions` 仅为预建表。
+- Tigris key 使用 `people/{personId}/imports/{fileId}/{sha256}`；现有对象操作只支持单 key，尚无按人物前缀列举对象能力。
+- 参与者本地浏览器还会保存问卷、最近生成结果和 IndexedDB 声音样本；下载 ZIP 及 ATiLink `state/voice_packs` 是设备本地副本。
+- 人格生成的答卷会发送到用户选择的 AI 服务商；供应商留存不由本 Worker 控制。
+- 以上边界已详细写入 `docs/PERSON_DATA_ERASURE.md`。项目云端清理不能被夸大为自动删除所有设备和第三方副本。
+- 当前只读；没有 migration 0006，没有数据库写入、Tigris 网络操作或 Worker 部署。
+
 **下一阶段继续推进「证据来源追溯」与「人物资料彻底清理机制」。**
 
 重点先设计、再实现：
