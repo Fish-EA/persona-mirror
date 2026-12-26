@@ -150,6 +150,11 @@
 - 完成后只留无人物映射的全局计数，不留逐人回执或可反查映射。
 - D1 Time Travel、Tigris 版本/备份、Cloudflare Logs/Traces 的保留边界必须查明；恢复旧备份不得重新带回已擦除资料。
 - 详细设计：`docs/PERSON_DATA_ERASURE.md`。
+- 第一轮只读盘点已完成：Worker 人物写入口与 scheduled 后台写入路径、D1 人物关联表、audit_log target_type 映射、Tigris object key 规则、浏览器本地 localStorage/sessionStorage/IndexedDB，以及 AI 服务商 / ATiLink 外部副本边界均已记录。
+- 当前 Worker 尚未提供公开分享/问卷提交 API；`share_links` 与 `survey_submissions` 是已建表但尚未接入的预留结构。
+- 当前 Tigris 代码只支持按 object key 删除，尚未支持按人物前缀枚举全部对象；需要先验证 ListObjectsV2 / 对象版本行为及孤立对象清理。
+- 参与者设备上的问卷、生成结果、声音样本、下载 ZIP，以及 AI 服务商和 ATiLink 本地副本，不会因删除 D1/Tigris 自动消失；要分别设计参与者自助清理和外部副本说明。
+- 下一步：核对 ATiLink 服务端实现与 AI 供应商保留/删除流程；查明 D1 Time Travel、Tigris 版本/备份及 Cloudflare Logs/Traces 保留；随后补全写入口冻结矩阵和 migration 0006 设计。
 - 当前仅政策确认和设计草案；尚未创建 migration 0006，尚未改代码、执行删除或部署。已应用 migrations 0001–0005 不得修改。
 
 ## AI 岗位调度
