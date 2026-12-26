@@ -111,7 +111,7 @@ export const ADMIN_HTML = String.raw`<!doctype html>
               <input id="import-file-input" type="file" multiple>
             </label>
           </div>
-          <p class="import-help">单次任务合计不超过 100 MiB。重新选择相同文件可继续未完成的上传；已上传文件会自动跳过。</p>
+          <p class="import-help">上传单文件不超过 50 MiB、单次任务合计不超过 100 MiB。当前自动提取仅支持聊天 TXT / Markdown / JSON 与问卷 JSON：单文件不超过 2 MiB、每任务合计不超过 8 MiB、最多生成 150 条证据。聊天截图、音频、PDF / ZIP 等目前仅保存原始文件，OCR、转写和其他格式解析尚未接入，会标记为暂不支持；同一任务混入暂不支持的文件时，整项任务会失败且不会写入部分证据。重新选择相同文件可继续未完成的上传；已上传文件会自动跳过。</p>
           <div id="import-selected-list" class="import-selected-list" aria-live="polite"><p class="import-empty">尚未选择文件。</p></div>
           <div id="import-progress" class="import-progress-list" aria-live="polite"></div>
           <div class="import-actions">
