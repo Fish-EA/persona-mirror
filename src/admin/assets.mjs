@@ -292,7 +292,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, timer: null };
+  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -427,6 +427,7 @@ export const ADMIN_JS = String.raw`(() => {
   }
 
   async function loadPeople() {
+    const requestId = ++state.listRequestId;
     state.loading = true;
     renderPeople();
     const params = new URLSearchParams();
@@ -434,10 +435,13 @@ export const ADMIN_JS = String.raw`(() => {
     if (state.includeArchived) params.set("includeArchived", "1");
     try {
       const result = await api("/api/admin/people?" + params.toString());
+      // Ignore stale responses when a newer search/filter request has started.
+      if (requestId !== state.listRequestId) return;
       state.people = result.people || [];
       state.loading = false;
       renderPeople();
     } catch (error) {
+      if (requestId !== state.listRequestId) return;
       state.loading = false;
       renderPeople();
       toast(error.message, true);
