@@ -137,6 +137,21 @@
 - 真实 D1 migration 0005 已应用并记录 checksum；10 条新增 SQL EXPLAIN 全部 rows_written=0。真实 Tigris DELETE 与浏览器 Access E2E 尚未执行。
 - Worker Version 21：ID 5266d330-49c1-4d6f-9adc-bf53084b4b4d；Deployment ID 0c69d409-82f1-4564-a99f-1d34dcd9ec81，100% 流量。导入任务状态、删除重试提示已修正；原 D1、8 个 Secret binding、Cron、Access 与关闭中的 workers.dev/Preview 设置保持不变。
 
+### 阶段 2.11：人物资料彻底清理（政策已确认，技术设计中）
+
+用户已选择 A 政策：人物本人提出要求时，删除其所有关联资料及相关审计记录；完成后只保留不可关联到个人的全局汇总计数。
+
+- 归档人物不是删除；逐文件删除原始对象不是人物级彻底清理。
+- 清理前冻结该人物全部新增写入入口、撤销分享链接、取消导入任务和失效租约。
+- 枚举并清理 Tigris 中该人物前缀下的所有对象，包含 D1 清单中未记录的孤立对象；失败可恢复重试。
+- D1 最终清理必须按外键依赖顺序在单个事务内删除分享/问卷、证据和修订、人格档案和修订、任务/文件事件、manifest、jobs、对象元数据、该人物关联审计、清理请求及人物主记录。
+- append-only 保护默认保留；只允许在 Owner 授权、单一人物的有效 erasure request 期间删除该人物相关记录。
+- 全局审计记录和其他人物记录不得被清理流程影响。
+- 完成后只留无人物映射的全局计数，不留逐人回执或可反查映射。
+- D1 Time Travel、Tigris 版本/备份、Cloudflare Logs/Traces 的保留边界必须查明；恢复旧备份不得重新带回已擦除资料。
+- 详细设计：`docs/PERSON_DATA_ERASURE.md`。
+- 当前仅政策确认和设计草案；尚未创建 migration 0006，尚未改代码、执行删除或部署。已应用 migrations 0001–0005 不得修改。
+
 ## AI 岗位调度
 
 初始岗位：
