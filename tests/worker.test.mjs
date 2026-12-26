@@ -745,6 +745,48 @@ test("evidence correction requires a reason, corrected state for content changes
   assert.equal(DB.state.audits.length, 1);
 });
 
+test("equivalent ISO timestamps do not create a false evidence revision", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.admins.push({
+    id: "admin-owner", email: "owner@example.com", role: "owner",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  DB.state.people.push({
+    id: "person-time", display_name: "时间格式人物", notes: "",
+    created_at: "2026-12-26T09:00:00.000Z", updated_at: "2026-12-26T09:00:00.000Z",
+    archived_at: null,
+  });
+  DB.state.evidence.push({
+    id: "evidence-time", person_id: "person-time", source_type: "manual_note",
+    speaker: "本人", excerpt: "时间一致", context_text: "", occurred_at: "2026-12-20T03:30:00Z",
+    verification_state: "unreviewed", current_revision_number: 1,
+    provenance_json: "{}", created_at: "2026-12-26T10:00:00.000Z",
+    updated_at: "2026-12-26T10:00:00.000Z", deleted_at: null,
+  });
+
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-time/evidence/evidence-time/revisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Origin": "https://dev.example.test" },
+      body: JSON.stringify({
+        speaker: "本人",
+        excerpt: "时间一致",
+        contextText: "",
+        occurredAt: "2026-12-20T11:30:00+08:00",
+        verificationState: "unreviewed",
+        changeReason: "确认时间格式无差异",
+      }),
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "no_evidence_changes");
+  assert.equal(DB.state.evidenceRevisions.length, 0);
+  assert.equal(DB.state.audits.length, 0);
+});
+
 test("archived people and inconsistent revision histories cannot be corrected", async () => {
   const DB = makeDb();
   const env = envFor(DB);
@@ -967,6 +1009,7 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(script, /openEvidenceDetail/);
   assert.match(script, /\/revisions/);
   assert.match(script, /submitEvidenceRevision/);
+  assert.match(script, /refreshActivePersonSummary/);
   assert.match(script, /evidence-edit-reason/);
   assert.match(script, /保存为新版本/);
   assert.match(script, /evidence-search.*addEventListener/);
