@@ -42,10 +42,13 @@
 
 ### 下一步
 
-- 建立独立的「采集室」前端，不修改原有问卷主页面。
-- 先确认管理静态资源如何由同一个受 Cloudflare Access 保护的 Worker 提供；不能把未保护的独立页面误当成安全管理端。
-- 管理界面优先支持移动端：人物列表、搜索、创建、详情、编辑、归档/恢复。
-- 前端完成后再部署开发 Worker，逐条验证 Access 身份、D1 查询/写入、审计记录和归档恢复。
+- 已完成独立「采集室」页面，源码位于 src/admin/assets.mjs，由同一 Worker 路由提供 /admin、/admin/styles.css 和 /admin/app.js；没有修改 public/index.html。
+- 页面和每个静态资源请求都会再次校验 Cloudflare Access 身份与应用层 Owner 白名单；使用严格同源 CSP、no-store、noindex，不依赖第三方脚本。
+- 当前界面支持移动端档案列表、搜索、新建、详情、编辑、软归档与恢复；列表展示档案/证据计数和待核验数。
+- UI 通过文本节点写入数据，不把档案内容注入 innerHTML；归档确认会说明不会删除历史证据。
+- 当前最新 CI：49 项测试全部通过，独立 HTML 构建通过。
+- 上述是开发分支代码和模拟 D1 测试结果；当前 Cloudflare Worker 尚未部署本轮变更，真实 D1 联调与浏览器端交互验收仍待完成。
+- 下一步：先 review 新增 Worker UI 路由和打包资源，再用受控方式更新开发 Worker（不启用 workers.dev、Preview、DNS 或自定义域名），验证 Access、真实 D1 档案 CRUD/归档恢复与审计记录。
 - 之后扩展证据列表、导入任务、人工校正、人格版本比较与发布功能。
 
 ## AI 岗位调度
