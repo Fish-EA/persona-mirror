@@ -23,7 +23,7 @@ D1 Time Travel 不是长期档案历史的替代品。应用级 revisions 用于
 
 ## 原始文件对象存储
 
-### 推荐先接入 Tigris（未创建账户、未接入密钥）
+### Tigris（账户与 Worker Secrets 已配置；真实网络验收待完成）
 
 官方公开的免费额度为每月：
 - 5 GB 标准存储
@@ -50,6 +50,8 @@ D1 Time Travel 不是长期档案历史的替代品。应用级 revisions 用于
 ## 目前状态
 
 - D1 开发数据库已建立，初始 schema 将通过迁移文件应用。
-- Tigris 仅作为可选 provider 设计，尚未创建账户、bucket 或访问密钥。
+- 用户已确认 Tigris 账户、私有 Bucket 和访问凭据准备完成；Cloudflare Worker 中已存在对应 Secret binding 名称。
+- 只核对 Worker Secret 名称，不读取或回显密钥值。
+- Worker 已实现 Tigris S3-compatible 的流式上传、签名 GET、删除、校验和重试逻辑，并已部署到开发 Worker。
+- 仍未完成真实 Tigris PUT / GET / DELETE 网络验收；模拟 S3 测试不等于真实存储验收。
 - R2 未启用；不假定有可用付款方式。
-- Worker 初始部署只提供 `/healthz`，未实现或公开任何个人资料、模型调用或管理员接口。
