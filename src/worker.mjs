@@ -1,6 +1,7 @@
 import { authenticateAdmin } from "./auth/cloudflare-access.mjs";
 import { getStorageStatus } from "./storage/provider.mjs";
 import { ADMIN_HTML, ADMIN_CSS, ADMIN_JS } from "./admin/assets.mjs";
+import { createImportObjectKey, validateImportManifestRequest } from "./ingestion/manifest.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -666,6 +667,171 @@ async function handlePersonEvidence(request, env, url, personId) {
   }
 }
 
+
+async function handlePersonImports(request, env, admin, url, personId) {
+  if (request.method !== "GET" && request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
+  }
+
+  try {
+    const person = await env.DB.prepare(
+      "SELECT id FROM people WHERE id = ? AND archived_at IS NULL LIMIT 1",
+    ).bind(personId).first();
+    if (!person) return notFound();
+
+    if (request.method === "GET") {
+      const rawLimit = url.searchParams.get("limit");
+      const limit = rawLimit === null ? 25 : Number(rawLimit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+        return json({ ok: false, error: "import_job_limit_must_be_1_to_50" }, 400);
+      }
+      const sql = [
+        "SELECT j.id, j.status, j.attempts, j.max_attempts AS maxAttempts,",
+        "j.error_code AS errorCode, j.created_at AS createdAt,",
+        "j.updated_at AS updatedAt, COUNT(f.id) AS fileCount,",
+        "SUM(CASE WHEN f.upload_status = 'pending_upload' THEN 1 ELSE 0 END) AS pendingUploadCount,",
+        "COALESCE(SUM(f.size_bytes), 0) AS totalBytes",
+        "FROM ingestion_jobs j",
+        "LEFT JOIN ingestion_file_manifest f ON f.job_id = j.id AND f.deleted_at IS NULL",
+        "WHERE j.person_id = ? AND j.job_type = 'import'",
+        "GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT ?",
+      ].join(" ");
+      const result = await env.DB.prepare(sql).bind(personId, limit).all();
+      return json({ ok: true, jobs: result.results || [], limit });
+    }
+
+    if (!isSameOriginMutation(request, url)) {
+      return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+    }
+    const parsed = await readJsonBody(request, 8192);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    const validated = validateImportManifestRequest(parsed.value);
+    if (!validated.ok) return json({ ok: false, error: validated.error }, 400);
+    const manifest = validated.value;
+
+    const existingSql = [
+      "SELECT id, status, attempts, max_attempts AS maxAttempts,",
+      "created_at AS createdAt, updated_at AS updatedAt",
+      "FROM ingestion_jobs",
+      "WHERE person_id = ? AND job_type = 'import' AND idempotency_key = ? LIMIT 1",
+    ].join(" ");
+    const existingJob = await env.DB.prepare(existingSql)
+      .bind(personId, manifest.idempotencyKey).first();
+
+    if (existingJob) {
+      const existingFilesSql = [
+        "SELECT id, source_kind AS sourceKind, original_filename AS originalFilename,",
+        "content_type AS contentType, size_bytes AS sizeBytes, sha256,",
+        "object_key AS objectKey, upload_status AS uploadStatus",
+        "FROM ingestion_file_manifest WHERE job_id = ? AND deleted_at IS NULL",
+        "ORDER BY created_at, id",
+      ].join(" ");
+      const existingFiles = await env.DB.prepare(existingFilesSql).bind(existingJob.id).all();
+      return json({
+        ok: true,
+        idempotent: true,
+        job: existingJob,
+        files: existingFiles.results || [],
+      });
+    }
+
+    const duplicateSql = [
+      "SELECT id, job_id AS jobId, original_filename AS originalFilename",
+      "FROM ingestion_file_manifest",
+      "WHERE person_id = ? AND sha256 = ? AND deleted_at IS NULL LIMIT 1",
+    ].join(" ");
+    for (const file of manifest.files) {
+      const duplicate = await env.DB.prepare(duplicateSql).bind(personId, file.sha256).first();
+      if (duplicate) {
+        return json({ ok: false, error: "duplicate_import_file", duplicate }, 409);
+      }
+    }
+
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const now = new Date().toISOString();
+    const jobId = crypto.randomUUID();
+    const files = manifest.files.map((file) => {
+      const id = crypto.randomUUID();
+      return {
+        id,
+        personId,
+        jobId,
+        ...file,
+        origin: "manual_upload",
+        objectKey: createImportObjectKey(personId, id, file.sha256),
+        uploadStatus: "pending_upload",
+        createdAt: now,
+      };
+    });
+    const totalBytes = files.reduce((sum, item) => sum + item.sizeBytes, 0);
+
+    const statements = [
+      env.DB.prepare([
+        "INSERT INTO ingestion_jobs (",
+        "id, person_id, job_type, status, input_object_ids_json, result_json,",
+        "error_code, attempts, created_by, created_at, updated_at, completed_at,",
+        "idempotency_key, max_attempts, available_at",
+        ") VALUES (?, ?, 'import', 'queued', '[]', NULL, NULL, 0, ?, ?, ?, NULL, ?, 3, ?)",
+      ].join(" ")).bind(jobId, personId, admin.id, now, now, manifest.idempotencyKey, now),
+      ...files.map((file) => env.DB.prepare([
+        "INSERT INTO ingestion_file_manifest (",
+        "id, person_id, job_id, source_kind, origin, original_filename,",
+        "content_type, size_bytes, sha256, object_key, upload_status,",
+        "created_by, created_at",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_upload', ?, ?)",
+      ].join(" ")).bind(
+        file.id, file.personId, file.jobId, file.sourceKind, file.origin,
+        file.originalFilename, file.contentType, file.sizeBytes, file.sha256,
+        file.objectKey, admin.id, now,
+      )),
+      env.DB.prepare(
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at) VALUES (?, ?, 'created', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(), jobId,
+        JSON.stringify({ fileCount: files.length, totalBytes, uploadPending: files.length }),
+        admin.id, now,
+      ),
+      env.DB.prepare(
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'import.manifest.create', 'ingestion_job', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(), admin.id, jobId,
+        JSON.stringify({ personId, fileCount: files.length, totalBytes }),
+        now,
+      ),
+    ];
+
+    await env.DB.batch(statements);
+    return json({
+      ok: true,
+      idempotent: false,
+      job: {
+        id: jobId,
+        personId,
+        status: "queued",
+        attempts: 0,
+        maxAttempts: 3,
+        createdAt: now,
+        updatedAt: now,
+        fileCount: files.length,
+        pendingUploadCount: files.length,
+        totalBytes,
+      },
+      files,
+      uploadEnabled: false,
+    }, 201);
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (message.includes("idx_ingestion_manifest_person_sha_active") ||
+        message.includes("idx_ingestion_jobs_idempotency")) {
+      return json({ ok: false, error: "import_manifest_conflict" }, 409);
+    }
+    return json({ ok: false, error: "database_unavailable" }, 503);
+  }
+}
+
 async function handlePersonArchive(request, env, admin, url, personId, action) {
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
@@ -785,6 +951,11 @@ async function handleAdmin(request, env, ctx, url) {
   }
 
   const segments = path.split("/");
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "imports") {
+    return handlePersonImports(request, env, admin, url, segments[4]);
+  }
+
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && ["archive", "restore"].includes(segments[5])) {
     return handlePersonArchive(request, env, admin, url, segments[4], segments[5]);
