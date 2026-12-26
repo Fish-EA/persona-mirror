@@ -425,6 +425,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   const script = await response.text();
   assert.match(script, /\/api\/admin\/people/);
   assert.match(script, /textContent/);
+  assert.match(script, /listRequestId/);
+  assert.match(script, /Ignore stale responses/);
   assert.doesNotMatch(script, /innerHTML/);
 });
 
