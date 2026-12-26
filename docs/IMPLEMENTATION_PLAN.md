@@ -43,8 +43,8 @@
 - 证据 UI 当前只读，不允许直接覆盖原始证据或历史快照。
 - 搜索请求有递增 request ID，旧请求晚返回时不会覆盖新结果；证据搜索框 Enter 不会触发人物资料表单提交。
 - 管理 API 支持档案 CRUD（软归档/恢复）、按人物读取证据列表与证据详情/修订历史；档案编辑/归档/恢复写入 append-only audit_log。
-- 最新 CI：commit cc7b5e4167ddd672c489b8466a391e010c0787c2，53 项测试全部通过，独立 HTML 构建通过。
-- 当前 Cloudflare 生效 Worker Version ID：33c63e56-4199-4275-99b0-4d27238d7ace；Deployment ID：bc54447a-a6a0-44c0-b77e-6d962fc35ddb，流量比例 100%。
+- 最新 CI：commit db960ccbeb0fb1994d1e3910a7cd8eb9baf4ac16，57 项测试全部通过，独立 HTML 构建通过。
+- 当前 Cloudflare 生效 Worker Version ID：a32950d6-ea07-4631-888c-1a05b60e5537；Deployment ID：85df02ba-4894-4286-aac3-ff7e066c1874，流量比例 100%。
 - 部署时保留了原 D1 与 8 个 Secret 绑定；兼容日期、10% 日志/追踪采样和查询字符串脱敏保持不变。
 - Worker-level Access 与 Owner-only 策略未变；workers.dev、Preview、Custom Domain、Routes 与 DNS 均关闭，当前没有对外可访问入口。
 
@@ -55,9 +55,11 @@
 - 当前真实 D1 中 people、profiles、evidence、audit_log、admin_users 计数均为 0；本轮没有写入或修改真实数据。
 - 真实 D1 CRUD/审计端到端、浏览器 UI 和 Access 登录流程尚未完成；没有公开入口是因为 workers.dev、Preview、Routes、Custom Domain 和 DNS 均保持关闭。
 - 如需浏览器联调，先获得明确授权，再使用受 Access Owner-only 策略保护的入口；不为测试擅自开启 workers.dev、Preview 或 DNS。
-- 下一步：实现追加式人工校正与核验状态工作流。每次校正必须创建新的 evidence_revision，更新 evidence_items.current_revision_number 与 verification_state，并写入审计日志；禁止原地修改旧 snapshot。
-- 在开放人工校正之前，先明确每种 source_type 的字段校验、原始文本保留、修改理由必填、核验状态流转以及 rejected 的恢复规则。
-- 之后扩展文件导入/OCR、去重、发言人映射、语言指纹、人格版本比较与发布功能。
+- 追加式人工校正与核验状态工作流已实现并部署：内容修正必须设为 corrected；单独改变核验状态同样创建新 revision。
+- 操作理由必填；source_type 和 provenance 不可修改。首次校正会在缺少旧历史时补录原始 revision 1，再创建新 revision。
+- 更新、revision 追加与审计记录在一个 D1 batch 中执行，并以 current_revision_number 做乐观并发控制；旧 revision 与审计记录受 append-only 触发器保护。
+- 真实 D1 EXPLAIN 已验证四类校正事务 SQL 可解析，但尚未对真实 D1 执行写入。真实业务表当前仍为空。
+- 下一步：扩展文本导入与文件导入任务，先设计导入文件清单、去重指纹、失败重试和对象存储删除/保留策略，再接 OCR 与发言人映射。
 
 ## AI 岗位调度
 
