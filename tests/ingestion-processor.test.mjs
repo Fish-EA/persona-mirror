@@ -85,6 +85,17 @@ test("SHA mismatch is terminal while temporary object-store errors can retry", a
   );
 });
 
+test("stored content type mismatch is rejected before extraction", async () => {
+  const bytes = encoder.encode("content type check");
+  const file = fileFor(bytes);
+  await assert.rejects(
+    () => extractImportJob(storageEnv, claimedFor(file), {
+      fetchImpl: mockFetch(bytes, { "content-type": "application/json" }),
+    }),
+    (error) => error.code === "storage_object_content_type_mismatch",
+  );
+});
+
 test("unsupported media, invalid UTF-8 and oversized text files fail closed", async () => {
   const invalidBytes = new Uint8Array([0xff, 0xfe, 0xfd]);
   await assert.rejects(
