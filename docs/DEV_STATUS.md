@@ -4,20 +4,40 @@
 
 ## GitHub
 
-- 仓库：`Fish-EA/persona-mirror`（用户自己的 Fork）。
-- 开发分支：`feature/cloud-foundation`。
-- 上游仓库未写入；`main` 未修改。
-- GitHub Actions 自动运行原有测试、AI 岗位路由测试、对象存储测试和独立 HTML 构建；最近一轮成功。
+- 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
+- 开发分支：feature/cloud-foundation。
+- 上游仓库未写入；main 未修改。
+- GitHub Actions 自动运行原有测试、AI 岗位路由测试、对象存储测试、Cloudflare Access 鉴权测试和独立 HTML 构建。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已经应用的迁移不修改，后续追加新迁移。
 
 ## Cloudflare 开发资源
 
 - 账户：Fish。
-- D1：`persona-mirror-dev`，区域 WNAM。
-- 初始迁移：`0001_cloud_foundation.sql`，已执行并登记 SHA-256 checksum。
-- Worker：`persona-mirror-dev-api`，已部署并绑定开发 D1。
-- Worker 的 `workers.dev` 和 Preview 子域名已关闭；没有 DNS 或域名路由。
-- Worker 当前仅实现健康检查；管理员 API、模型 API、预签名上传/下载 API 尚未开放。
+- D1：persona-mirror-dev，区域 WNAM。
+- 初始迁移：0001_cloud_foundation.sql，已执行并登记 SHA-256 checksum。
+- 新迁移：0002_admin_access.sql 已进入开发分支，尚未应用到 D1。
+- Worker：persona-mirror-dev-api，绑定开发 D1。
+- 当前已部署版本仍是健康检查版本；本轮新增的 Access 管理 API 源码尚待 CI 通过后部署。
+- Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由。
+- 不得在 Cloudflare Access 身份策略和应用邮箱白名单设置完成前启用公网入口。
+
+## 管理员身份验证
+
+- Worker 管理 API 使用 Cloudflare Access 提供的运行时身份（ctx.access.getIdentity()），不信任客户端自行提交的邮箱或未验证 JWT。
+- 应用层还要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
+- 仅配置的 Owner 可以在首次登录时建立首个管理员记录；其他邮箱不能自行提升权限。
+- 未配置邮箱白名单时，管理 API 默认关闭。
+- 当前实现是身份验证第一层；独立应用密码 / 二次验证尚未实现，因此不代表可以开放正式公网服务。
+- 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员小时写入限额和审计记录。
+
+## 对象存储
+
+- 选择：Tigris S3-compatible Object Storage。
+- 用户已确认 Tigris 账户、Bucket 和访问密钥准备完成。
+- Cloudflare Worker Secret 列表已确认存在以下名称：STORAGE_PROVIDER、STORAGE_BUCKET、STORAGE_ENDPOINT、STORAGE_REGION、STORAGE_ACCESS_KEY_ID、STORAGE_SECRET_ACCESS_KEY。
+- 只核对了 Secret 名称，没有读取或回显任何密钥值。
+- 尚未完成真实 Tigris 请求验证，也没有上传任何个人素材或真实聊天数据。
+- 预签名 GET/PUT 实现尚未开放为 API；需等管理员/分享链接鉴权、大小限制、MIME/哈希验证、日志脱敏和删除策略完成后再启用。
 
 ## 版本恢复
 
@@ -25,11 +45,3 @@
 2. Schema：numbered SQL migrations + checksum ledger。
 3. 单个档案：append-only persona/evidence revisions；恢复时创建新的 restore revision。
 4. 整库：D1 Time Travel。当前 Workers Free 计划窗口为 7 天，恢复会覆盖目标时间点之后的数据。
-
-## 对象存储
-
-- 选择：Tigris S3-compatible Object Storage。
-- 官方免费层（检查日期 2026-12-26）：每月 5 GB Standard、10k Class A、100k Class B、无出网费用；官方标注无需信用卡开始。
-- 代码：provider configuration + AWS SigV4 presigned GET/PUT 已实现并测试。
-- 尚未建立 Tigris 账户、Bucket 或访问密钥；尚无对象或真实聊天资料。
-- 接入真实资料前必须完成管理员/分享链接鉴权、文件大小限制、MIME/哈希验证、日志脱敏和删除策略。
