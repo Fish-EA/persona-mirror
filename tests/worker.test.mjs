@@ -16,6 +16,7 @@ function makeDb() {
     importJobs: [],
     importFiles: [],
     importEvents: [],
+    importFileEvents: [],
     storageObjects: [],
     writes: 0,
     rateCount: 0,
@@ -78,6 +79,25 @@ function makeDb() {
             } : null;
           }
           if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
+          if (sql.includes("f.delete_available_at AS deleteAvailableAt") && sql.includes("FROM ingestion_file_manifest f")) {
+            const row = state.importFiles.find((item) => item.id === params[0] && item.person_id === params[1]);
+            const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
+            const job = row && state.importJobs.find((item) => item.id === row.job_id);
+            return row && person && job ? {
+              id: row.id, jobId: row.job_id, objectKey: row.object_key,
+              storageObjectId: row.storage_object_id || null,
+              uploadStatus: row.upload_status, deletionStatus: row.deletion_status || "active",
+              deleteAttempts: row.delete_attempts || 0, deleteAvailableAt: row.delete_available_at || null,
+              deletedAt: row.deleted_at || null, jobStatus: job.status,
+            } : null;
+          }
+          if (sql.includes("SELECT COUNT(*) AS activeFileCount FROM ingestion_file_manifest")) {
+            return {
+              activeFileCount: state.importFiles.filter((item) =>
+                item.job_id === params[0] && !item.deleted_at && (item.deletion_status || "active") === "active"
+              ).length,
+            };
+          }
           if (sql.includes("FROM ingestion_file_manifest f") && sql.includes("JOIN people p")) {
             const row = state.importFiles.find((item) =>
               item.id === params[0] && item.person_id === params[1] && !item.deleted_at
@@ -165,6 +185,18 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM ingestion_file_manifest") && sql.includes("deletion_status = 'pending'")) {
+            return {
+              results: state.importFiles.filter((item) =>
+                (item.deletion_status || "active") === "pending" && item.deleted_at &&
+                (!item.delete_available_at || item.delete_available_at <= params[0])
+              ).slice(0, Number(params[1])).map((item) => ({
+                id: item.id, jobId: item.job_id, objectKey: item.object_key,
+                storageObjectId: item.storage_object_id || null,
+                deleteAttempts: item.delete_attempts || 0,
+              })),
+            };
+          }
           if (sql.includes("FROM ingestion_jobs") && sql.includes("lease_expires_at <= ?")) {
             return {
               results: state.importJobs.filter((job) =>
@@ -192,7 +224,8 @@ function makeDb() {
           if (sql.includes("FROM ingestion_file_manifest f") && sql.includes("f.person_id = ?")) {
             return {
               results: state.importFiles
-                .filter((item) => item.person_id === params[0] && !item.deleted_at)
+                .filter((item) => item.person_id === params[0] &&
+                  (!sql.includes("f.person_id = ? AND f.deleted_at IS NULL") || !item.deleted_at))
                 .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
                 .slice(0, Number(params[1]))
                 .map((item) => ({
@@ -201,6 +234,10 @@ function makeDb() {
                   sizeBytes: item.size_bytes, sha256: item.sha256,
                   uploadStatus: item.upload_status, createdAt: item.created_at,
                   uploadedAt: item.uploaded_at || null,
+                  deletionStatus: item.deletion_status || "active",
+                  deletionErrorCode: item.delete_error_code || null,
+                  deletionRetryAt: item.delete_available_at || null,
+                  deletedAt: item.deleted_at || null,
                 })),
             };
           }
@@ -324,7 +361,46 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
-          if (sql.startsWith("UPDATE ingestion_jobs")) {
+          if (sql.startsWith("UPDATE ingestion_file_manifest") && sql.includes("SET upload_status = 'deleted'")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[2] && item.person_id === params[3] &&
+              !item.deleted_at && (item.deletion_status || "active") === "active"
+            );
+            const job = row && state.importJobs.find((item) => item.id === params[4] && item.status !== "running");
+            if (row && job) {
+              row.upload_status = "deleted";
+              row.deleted_at = params[0];
+              row.deletion_status = "pending";
+              row.delete_attempts = 0;
+              row.delete_available_at = params[1];
+              row.delete_error_code = null;
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (sql.startsWith("UPDATE ingestion_file_manifest") && sql.includes("SET deletion_status = 'deleted'")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[0] && (item.deletion_status || "active") === "pending" && item.deleted_at
+            );
+            if (row) {
+              row.deletion_status = "deleted";
+              row.delete_available_at = null;
+              row.delete_error_code = null;
+            }
+            return { success: true, meta: { changes: row ? 1 : 0 } };
+          }
+          if (sql.startsWith("UPDATE ingestion_file_manifest") && sql.includes("SET delete_attempts = ?")) {
+            const row = state.importFiles.find((item) =>
+              item.id === params[3] && (item.deletion_status || "active") === "pending" && item.deleted_at
+            );
+            if (row) {
+              row.delete_attempts = params[0];
+              row.delete_available_at = params[1];
+              row.delete_error_code = params[2];
+            }
+            return { success: true, meta: { changes: row ? 1 : 0 } };
+          }
+          if (sql.startsWith("UPDATE jobs")) {
             let row = null;
             if (sql.includes("SET status = 'running'")) {
               row = state.importJobs.find((item) => item.id === params[4] && item.status === "queued" &&
@@ -362,6 +438,17 @@ function makeDb() {
                 row.last_error_at = params[3]; row.completed_at = params[4]; row.updated_at = params[5];
                 row.started_at = null; row.lease_expires_at = null; row.lease_token = null;
               }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+            if (sql.includes("SET status = 'cancelled'") && sql.includes("NOT EXISTS (SELECT 1 FROM ingestion_file_manifest")) {
+              row = state.importJobs.find((item) => item.id === params[3] && item.person_id === params[4] && item.status === "queued");
+              const remaining = state.importFiles.some((file) => file.job_id === params[5] &&
+                !file.deleted_at && (file.deletion_status || "active") === "active");
+              if (row && !remaining) {
+                row.status = "cancelled"; row.cancelled_at = params[0]; row.completed_at = params[1];
+                row.updated_at = params[2]; row.started_at = null; row.lease_expires_at = null;
+                row.lease_token = null; row.error_code = "all_import_files_deleted";
+              } else row = null;
               return { success: true, meta: { changes: row ? 1 : 0 } };
             }
             if (sql.includes("SET status = 'cancelled'")) {
@@ -407,6 +494,11 @@ function makeDb() {
               return { success: true, meta: { changes: 1 } };
             }
             return { success: true, meta: { changes: 0 } };
+          } else if (sql.startsWith("UPDATE storage_objects SET deleted_at")) {
+            const row = state.storageObjects.find((item) =>
+              item.id === params[1] && item.object_key === params[2]
+            );
+            if (row) row.deleted_at = row.deleted_at || params[0];
           } else if (sql.startsWith("INSERT INTO storage_objects")) {
             const row = state.importFiles.find((item) =>
               item.id === params[5] && item.storage_object_id === params[6] && item.upload_status === "uploaded"
@@ -442,6 +534,16 @@ function makeDb() {
               object_key: params[9], upload_status: "pending_upload",
               created_by: params[10], created_at: params[11], deleted_at: null,
             });
+          } else if (sql.startsWith("INSERT INTO ingestion_file_events")) {
+            const typeMatch = sql.match(/SELECT \?, \?, \?, '([^']+)'/);
+            const file = state.importFiles.find((item) => item.id === params[1]);
+            if (file && (typeMatch?.[1] === "delete_requested" || file.deleted_at)) {
+              state.importFileEvents.push({
+                id: params[0], file_id: params[1], job_id: params[2],
+                event_type: typeMatch?.[1] || "delete_requested", details_json: params[3],
+                created_by: params[4], created_at: params[5],
+              });
+            }
           } else if (sql.startsWith("INSERT INTO ingestion_job_events")) {
             const staticType = sql.match(/'([a-z_]+)'/);
             const eventType = staticType ? staticType[1] : params[2];
@@ -550,10 +652,11 @@ function makeDb() {
           } else if (sql.startsWith("INSERT INTO audit_log")) {
             const parameterizedAction = sql.includes("VALUES (?, ?, ?, 'person'");
             const actionMatch = sql.match(/VALUES \(\?, \?, '([^']+)'/);
+            const selectActionMatch = sql.match(/SELECT \?, \?, '([^']+)'/);
             state.audits.push({
               id: params[0],
               actor_id: params[1],
-              action: parameterizedAction ? params[2] : actionMatch?.[1],
+              action: parameterizedAction ? params[2] : (actionMatch?.[1] || selectActionMatch?.[1]),
               target_id: parameterizedAction ? params[3] : params[2],
             });
           }
