@@ -17,9 +17,9 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行并核对，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api，绑定开发 D1。
-- 当前 Cloudflare 生效 Worker Version ID：f3b13353-9afa-461d-8595-3063ed3953d5；Deployment ID：a3cedeec-50ad-4a35-b412-25d7b60d1254（此前的 3190c809-7cf5-46b4-bd9b-4b78dbe78d9f 是前一版本）。本轮扩展的档案管理 API 仅提交在 GitHub 开发分支，尚未上传或部署到 Cloudflare。
-- 上传仅替换 Worker 模块代码；已复核原 D1 绑定与 6 个 Tigris Secret 绑定仍存在。
-- Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由，没有开放公网入口。
+- 当前 Cloudflare 生效 Worker Version ID：6861479d-c55d-4d4f-95d9-e32b806fcf4b；Deployment ID：27108b84-5251-4181-908a-a120b907fa6b，版本流量比例 100%。本轮上传模块为 worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
+- 本轮上传使用 keep_bindings 保留 d1 与 secret_text 绑定；部署后核对 DB 仍指向原 D1 UUID a3f4a68f-6804-497a-8ae2-e62051468ced，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对名称，不读取密钥值。
+- Worker 的 workers.dev 和 Preview 子域名仍关闭；架构检查未发现 Custom Domain 或路由入口，没有开放公网访问地址。
 - 最近一次 Secret 更新已生成并部署新的 Worker 版本，D1 与 Tigris 绑定保持存在。
 - ADMIN_OWNER_EMAIL 与 ADMIN_EMAIL_ALLOWLIST 已作为 Worker Secrets 配置；两者仅包含用户指定的唯一 Owner 邮箱，密钥值不写入仓库文档。
 - Cloudflare Zero Trust 组织已存在，登录域为 little-dream-42d6.cloudflareaccess.com。
@@ -35,8 +35,8 @@
 - Owner 与邮箱白名单已写入 Worker Secrets；只有 Cloudflare Access 运行时提供可信身份且邮箱精确匹配后，管理员 API 才会放行。
 - 当前实现包含 Cloudflare Access + 应用层邮箱白名单；独立应用密码 / 二次验证尚未实现，因此正式开放前仍需安全验收。
 - 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员每小时 40 次写入限额和审计记录。
-- 已部署 Worker 仍只提供 /api/admin/me 与基础档案列表/创建接口。
-- 开发分支新增但尚未部署的档案管理 API：
+- 当前已部署 Worker 包含 /api/admin/me、档案列表/创建/搜索/详情/编辑/软归档/恢复 API，以及 /admin 管理页面和同源 CSS/JS 资源。
+- 当前已部署的档案管理 API：
   - GET /api/admin/people：支持 q 搜索、默认隐藏归档项；includeArchived=1 可列出归档项，单次最多 100 条。
   - GET /api/admin/people/:id：返回人物档案概况、关联人格档案列表和证据核验状态汇总。
   - PATCH /api/admin/people/:id：编辑显示名称与备注。
@@ -47,9 +47,9 @@
 
 - 管理界面支持移动端布局、档案列表/搜索、新建、查看详情、编辑、软归档和恢复；证据与人格版本只显示汇总/基本信息，不在本轮开放编辑。
 - 管理页面使用严格同源 CSP（script-src/style-src/connect-src 'self'）、no-store、noindex；不加载第三方脚本，不使用用户数据拼接 innerHTML。
-- UI 页面路由与 CSS/JS 静态资源都经过管理员身份校验；没有启用 workers.dev、Preview、域名路由或 DNS。
+- UI 页面路由与 CSS/JS 静态资源都经过管理员身份校验；Worker-level Access Owner-only 应用仍直接关联当前 Worker，8 小时会话设置不变。workers.dev、Preview、Custom Domain、Routes 和 DNS 均保持未启用。
 - CI 增加管理页面认证、资源类型、CSP 和避免 innerHTML 的检查；49 项测试通过，独立 HTML 构建通过。
-- 以上仍是仓库代码与模拟 D1 环境的验证；当前 Cloudflare 生效 Worker 还未包含本轮管理页面和 API 扩展。
+- 新增管理 API 与页面已部署到开发 Worker；CI 仍仅使用模拟 D1。由于 workers.dev、Preview、DNS 和路由入口保持关闭，尚未进行真实 D1 CRUD/审计端到端或浏览器交互/登录验收。
 - 尚未完成真实 D1 查询/写入、浏览器端交互与 Access 登录端到端验收。
 
 - 朋友分享、AI 生成和对象存储操作路由仍未开放。
