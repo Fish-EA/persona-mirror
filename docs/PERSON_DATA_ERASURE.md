@@ -56,6 +56,103 @@
 
 当前证据 provenance 已包含 fileId、SHA-256、记录序号、分块序号；TXT / Markdown 另保留行号。这些字段对来源追溯有用，但彻底清理时也属于必须移除的关联数据。
 
+
+## 3.1 当前代码中的实际数据入口（第一轮盘点，2026-12-27）
+
+本节根据当前 `feature/cloud-foundation` 分支代码检查，不把未来表结构误认为已上线功能。
+
+### Cloudflare Worker 当前实际写入入口
+
+当前 Worker 管理端路由（`src/worker.mjs`）：
+
+- `POST /api/admin/people`：创建人物主记录。
+- `PATCH /api/admin/people/:id`：修改人物名称/备注。
+- `POST /api/admin/people/:id/archive`、`/restore`：归档/恢复（不删除资料）。
+- `POST /api/admin/people/:personId/evidence/:evidenceId/revisions`：修改证据、追加 revision 和审计。
+- `POST /api/admin/people/:personId/imports`：创建导入任务和文件 manifest。
+- `POST /api/admin/people/:personId/imports/:fileId/upload`：上传原始文件到 Tigris，并写入 D1 对象元数据、事件和审计。
+- `POST /api/admin/imports/claim`：领取任务并建立租约。
+- `POST /api/admin/people/:personId/imports/:jobId/heartbeat`、`/complete`、`/fail`、`/cancel`、`/retry`：更新任务状态、事件和审计。
+- `POST /api/admin/people/:personId/imports/:fileId/delete`：删除单个原始文件，不删除已生成证据。
+
+另外，`scheduled()` 每 5 分钟处理待删除原始对象的重试、过期任务租约恢复，并最多自动处理一个可执行的文本导入任务。这些后台路径也必须尊重人物冻结状态，不能只保护浏览器 API。
+
+当前 Worker **没有**人物公开分享、问卷提交、人格生成发布或 public survey submit 路由。虽然 D1 已预留 `share_links` 和 `survey_submissions` 两张表，但当前 Worker 源码没有读写它们的业务路由。将来实现时必须把它们加入人物清理范围和写入冻结测试。
+
+### 当前 D1 表按归属分类
+
+**人物直接关联或可通过外键追溯的资料表：**
+
+- `people`：人物名称、备注。
+- `persona_profiles`、`persona_revisions`：人格档案、完整/轻量提示词、生成结果、语感样例和历史版本。
+- `evidence_items`、`evidence_revisions`：证据正文、上下文、来源 provenance 和修订快照。
+- `ingestion_jobs`、`ingestion_job_events`：任务状态、结果、错误码和过程事件。
+- `ingestion_file_manifest`、`ingestion_file_events`：文件名、SHA-256、MIME、对象 key、上传/删除状态和文件事件。
+- `storage_objects`：人物关联的对象存储元数据。
+- `share_links`、`survey_submissions`：当前 schema 已建立，但 Worker 业务路由尚未接入。
+
+**全局/管理员数据，不应因删除一个人物而删除：**
+
+- `schema_migrations`：数据库迁移历史。
+- `admin_users`、`admin_sessions`：管理员身份与会话。
+- `api_rate_limits`：管理员 API 限流计数。
+- `model_catalog`、`ai_role_assignments`：全局模型目录与岗位配置。
+
+### Tigris 对象存储
+
+- 当前上传对象 key 的格式是 `people/{personId}/imports/{fileId}/{sha256}`，可以按人物前缀定位。
+- 当前 `src/storage/object-operations.mjs` 实现了单个 object key 的 PUT / HEAD / DELETE；**尚未实现按人物前缀列举对象的功能**。
+- 人物清理不能只遍历 D1 manifest：必须增加并验证前缀对象枚举，检查 manifest、`storage_objects` 与实际对象列表之间的差异，防止留下 D1 没登记的孤立对象。
+- Tigris 真实网络 PUT / GET / DELETE 尚未验收；对象版本、备份和 ListObjectsV2 行为还需核实，不能假设单次 DELETE 已清除所有版本副本。
+
+### audit_log 的当前归属问题
+
+当前 `audit_log` 只有 `actor_id`、`action`、`target_type`、`target_id`、`details_json` 和时间字段，没有独立的 `person_id`，也没有指向业务目标的外键。不得靠搜索 `details_json` 中的文本来判断归属。
+
+当前代码使用的目标类型可按下列规则追溯：
+
+- `target_type='person'`：`target_id = people.id`。
+- `target_type='evidence_item'`：通过 `evidence_items.id = target_id` 取得 `person_id`。
+- `target_type='ingestion_job'`：通过 `ingestion_jobs.id = target_id` 取得 `person_id`。
+- `target_type='ingestion_file'`：通过 `ingestion_file_manifest.id = target_id` 取得 `person_id`。
+
+当前运行时的审计动作包括人物创建/更新/归档/恢复、证据校正/核验、导入登记、任务领取/成功/失败/重试/取消，以及文件上传/删除/重试。处理器自动完成任务时也会写入 `ingestion_job` 类型审计。
+
+未来应新增明确的 `person_id` 归属字段，并为每种 target_type 建立可验证的回填规则。遇到未知 target_type、目标已缺失或无法唯一关联的历史行时必须停止并人工处理，不能猜测归属。临时清理请求只允许删除其 person_id 匹配的审计行；全局审计和其他人物审计仍由触发器保护。
+
+## 3.2 参与者设备上的本地资料（不在 Cloudflare D1 / Tigris）
+
+当前前端（`public/app.js`）保存以下浏览器数据：
+
+| 浏览器位置 | 键/数据库 | 内容 | 当前清除能力 |
+|---|---|---|---|
+| localStorage | `soulprint.survey.v1` | 当前问卷答案、章节、进度 | 现有问卷重置逻辑会移除 |
+| sessionStorage | `soulprint.result.v1` | 最近一次生成结果 | 现有问卷重置逻辑会移除；关闭标签页也会结束会话 |
+| localStorage | `soulprint.voice.speaker.v1` | 声音样本署名 | 目前没有统一清理流程 |
+| IndexedDB | `soulprint-voice-v1` / `clips` | 录音或上传的音频 Blob 和元数据 | 有「清空全部音频样本」，目前是整库清空，不支持可靠的逐人物选择 |
+| localStorage | `soulprint.ai.v1` | AI 服务商、Base URL、模型等个人设置 | 非人物答卷资料；默认应保留 |
+| sessionStorage | `soulprint.key.v1` | 用户自己输入的 AI API Key | 属于配置持有者的密钥，不应被人物清理程序擅自删除 |
+
+当前 `clearEverything()` 只移除问卷答案和最近结果，没有同时清除声音署名及 IndexedDB 音频；声音样本有另一套独立清空操作。当前浏览器数据没有和 D1 的 personId 绑定，所以服务端无法远程精确定位并清理某个参与者设备上的记录。
+
+后续应提供清晰的「清除本设备上的 SOULPRINT 个人资料」操作和说明。若设备被多人共用，由于当前声音库没有可靠的逐人物索引，只能在用户明确知情后清空整套本地声音库，不能声称只删了其中某一个人的数据。下载到 Downloads 等位置的 ZIP / TXT / JSON 文件也需要设备持有人自行删除；网站不能远程删除。
+
+## 3.3 AI 服务商与 ATiLink 本地副本（项目不能直接代删）
+
+- 问卷生成人格时，`public/engine.js` 组织的答卷消息会经浏览器直连模式，或经 `server.mjs` 的 `POST /api/chat` 代理，发送给参与者配置的 AI 服务商。AI 服务商会接收到生成所需的答卷内容和提示词。
+- 当前 `server.mjs` 的代理日志只记录 API 路径、HTTP 状态和耗时，不打印请求正文；但这不代表上游服务商不保存请求。服务商的数据留存、训练使用和删除流程依其自身政策及用户账户控制，项目无法仅凭删除本地 D1 来删除上游副本。
+- ATiLink 嵌入模式的 `/api/toolbox/persona/chat`、`/api/toolbox/voice/save` 和 `/api/toolbox/voice/opendir` 由 ATiLink 外部服务提供，不属于本仓库的 `server.mjs` 或当前 Cloudflare Worker 路由。README 记载声音 ZIP 会保存到 ATiLink 安装目录的 `state/voice_packs`，并在 `state/usage.jsonl` 记录用量。由于 ATiLink 服务端实现不在本仓库，本项目尚不能验证其实际保存字段或提供自动清理。
+- 通过浏览器下载、ATiLink 保存或交给第三方声音克隆/AI 服务的文件和副本，必须在清理说明中列为外部副本；不能谎称 Worker 已经删除。
+
+因此，A 政策的产品完成标准应分层表达：
+1. 项目控制的云端主存储（D1 + Tigris）清理完成；
+2. 参与者设备本地资料已由本人/设备持有人清理，或明确说明尚未清理；
+3. AI / ATiLink / 其他第三方副本由相关账户持有人按供应商流程处理，项目不把未验证的外部删除说成已完成；
+4. 供应商备份和平台日志在其可验证保留期限到期前，不宣称立即消失。
+
+云端主存储清理成功只能报告「项目云端主存储已清理」，不能无条件宣称「互联网上所有副本均已删除」。
+
+
 ## 4. 推荐的分阶段清理流程
 
 ### 阶段 A：发起、确认、冻结
@@ -154,7 +251,9 @@
 - [x] 产品政策：选择 A，尊重人物彻底删除其资料的请求。
 - [x] 已检查当前 D1 表、外键、append-only 触发器和现有 archive / raw-file deletion 的区别。
 - [x] 已确认当前业务数据计数为 0（2026-12-27 只读检查）。
-- [ ] 盘点所有人物相关 API、未来分享问卷流程和外部副本。
+- [x] 完成第一轮代码盘点：当前 Worker 人物写入口、后台 scheduled 路径、D1 表归属、audit_log target_type 映射、浏览器 localStorage/sessionStorage/IndexedDB，以及 AI / ATiLink 外部副本边界。
+- [ ] 复核 ATiLink 外部服务端实际保存字段，并确认 AI 服务商/ATiLink 的数据删除入口和保留政策。
+- [ ] 设计浏览器本地资料清理入口；现有声音库不支持可靠逐人物清理。
 - [ ] 明确备份保留与恢复策略。
 - [ ] 设计并评审 migration 0006；已应用迁移 0001–0005 均不得修改。
 - [ ] 实现人物冻结、撤销分享链接、取消任务和并发写保护。
@@ -164,4 +263,4 @@
 - [ ] 完成代码 CI、独立 HTML build、D1 只读/EXPLAIN 验证。
 - [ ] 经用户单独授权后，才进行任何真实人物资料清理演练或部署。
 
-**本文件只确定政策与设计方向，不包含执行删除的代码。当前没有创建 migration 0006，没有改动 D1，没有执行 Tigris 请求，也没有部署 Worker。**
+**本文件只确定政策与设计方向，不包含执行删除的代码。当前没有创建 migration 0006，没有改动 D1，没有执行 Tigris 请求，也没有部署 Worker。当前盘点是基于仓库内代码和 README；ATiLink 服务端实现、AI 服务商留存与备份保留仍未核实。**
