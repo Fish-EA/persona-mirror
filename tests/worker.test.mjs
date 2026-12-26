@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/worker.js";
+import worker from "../src/worker.mjs";
 
 function makeDb() {
   const state = { admins: [], people: [], audits: [], writes: 0, rateCount: 0 };
