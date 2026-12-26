@@ -708,9 +708,15 @@ async function handlePersonImports(request, env, admin, url, personId) {
     const validated = validateImportManifestRequest(parsed.value);
     if (!validated.ok) return json({ ok: false, error: validated.error }, 400);
     const manifest = validated.value;
+    const fingerprintBytes = new Uint8Array(await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(manifest)),
+    ));
+    const requestSha256 = Array.from(fingerprintBytes, (byte) =>
+      byte.toString(16).padStart(2, "0")).join("");
 
     const existingSql = [
-      "SELECT id, status, attempts, max_attempts AS maxAttempts,",
+      "SELECT id, status, attempts, max_attempts AS maxAttempts, request_sha256 AS requestSha256,",
       "created_at AS createdAt, updated_at AS updatedAt",
       "FROM ingestion_jobs",
       "WHERE person_id = ? AND job_type = 'import' AND idempotency_key = ? LIMIT 1",
@@ -719,6 +725,9 @@ async function handlePersonImports(request, env, admin, url, personId) {
       .bind(personId, manifest.idempotencyKey).first();
 
     if (existingJob) {
+      if (existingJob.requestSha256 && existingJob.requestSha256 !== requestSha256) {
+        return json({ ok: false, error: "idempotency_key_reused_with_different_manifest" }, 409);
+      }
       const existingFilesSql = [
         "SELECT id, source_kind AS sourceKind, original_filename AS originalFilename,",
         "content_type AS contentType, size_bytes AS sizeBytes, sha256,",
@@ -773,9 +782,9 @@ async function handlePersonImports(request, env, admin, url, personId) {
         "INSERT INTO ingestion_jobs (",
         "id, person_id, job_type, status, input_object_ids_json, result_json,",
         "error_code, attempts, created_by, created_at, updated_at, completed_at,",
-        "idempotency_key, max_attempts, available_at",
-        ") VALUES (?, ?, 'import', 'queued', '[]', NULL, NULL, 0, ?, ?, ?, NULL, ?, 3, ?)",
-      ].join(" ")).bind(jobId, personId, admin.id, now, now, manifest.idempotencyKey, now),
+        "idempotency_key, request_sha256, max_attempts, available_at",
+        ") VALUES (?, ?, 'import', 'queued', '[]', NULL, NULL, 0, ?, ?, ?, NULL, ?, ?, 3, ?)",
+      ].join(" ")).bind(jobId, personId, admin.id, now, now, manifest.idempotencyKey, requestSha256, now),
       ...files.map((file) => env.DB.prepare([
         "INSERT INTO ingestion_file_manifest (",
         "id, person_id, job_id, source_kind, origin, original_filename,",
