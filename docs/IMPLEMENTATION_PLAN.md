@@ -85,7 +85,7 @@
 - CI：commit dd338f435bb32259cc54765c2119c72cab2ef62e，72/72 通过，独立 HTML build 通过。
 - 真实 D1 上 11 条新增上传流程 SQL EXPLAIN 成功，全部 changed_db=false / rows_written=0。业务数据仍为空。
 - 尚未执行真实 Tigris PUT/HEAD/DELETE 请求；不开放 workers.dev、Preview 或公网 Route，直到获得单独授权并完成登录联调。
-- 导入 UI 与文件级状态恢复已在阶段 2.7 实现；部署及 Access 浏览器端到端验证需单独记录，不把 CI 模拟测试当作真实上传验证。
+- 导入 UI 与文件级状态恢复已在阶段 2.7 实现；任务租约/claim/retry/recovery 已在阶段 2.8 实现。部署及 Access 浏览器端到端验证需单独记录，不把 CI 模拟测试当作真实上传验证。
 
 ### 阶段 2.7：采集室文件导入界面与断点恢复（已部署到开发 Worker，浏览器验收待完成）
 
@@ -98,6 +98,21 @@
 - 已部署到 persona-mirror-dev-api：Version Number 16，Version ID 816c403c-2498-4947-bb5b-5c6fd8da07c7，Deployment ID 8f6b92c1-4944-4270-a2c8-7316b899d44c，100% 流量。新版本保留原 D1 与 8 个 Secret binding 名称，observability/logging 与 compatibility date/usage model 未变；没有读取 Secret 值。workers.dev、Preview、Route、Custom Domain 与 DNS 均保持关闭。
 - 尚未通过 Access 受保护的浏览器入口做 UI E2E；尤其需验证浏览器 XHR 是否自动提供后端强制要求的 Content-Length，并验证文件上传进度/失败恢复体验。部署并不等于实际文件上传验收。
 - CI：commit 48ff71b8a6fd17805cd6d8407dfe1930ea1e28ea，run 52001653873 成功；npm test 与独立 HTML build 均通过。\n- 尚未连接真实 Tigris 执行 PUT/HEAD/DELETE；不上传个人聊天或人物素材进行测试。
+
+### 阶段 2.8：导入任务租约、领取与失败恢复（已实现并部署；自动内容消费者待接入）
+
+- 新增并应用 D1 migration 0004：给 ingestion_jobs 增加 lease_token，并建立 token 唯一索引、running 过期租约扫描索引。0003 不修改。
+- POST /api/admin/imports/claim 在严格同源、Cloudflare Access/Owner-only 保护下领取最早可执行的 import 任务；仅当该人物全部活动 manifest 文件均已 uploaded 才可领取。
+- 领取通过 D1 条件 UPDATE 防止并发重复领取，attempts 加一，生成随机 leaseToken，初始租约 10 分钟；仅向管理员返回当前租约 token 和该任务文件清单。
+- POST /api/admin/people/:personId/imports/:jobId/heartbeat 需要有效且未过期 leaseToken 才能续租；complete / fail 需要相同 token、running 状态和未过期租约，使用 CAS 防止旧消费者写回。
+- fail 可指定安全 errorCode 与是否可重试；可重试任务按 30s、60s、120s…指数退避，封顶 30 分钟，达到 max_attempts 或明确不可重试则进入 failed。
+- 管理员可取消 queued/running 任务；取消会清除 leaseToken，使迟到的消费者无法完成或覆盖状态。failed 任务可手动 retry，重置当前尝试周期并追加事件/审计。
+- Cloudflare scheduled() 每 5 分钟运行一次，只回收 lease_expires_at 已过期的 running 任务；仍有尝试次数则排队重试，否则标记 failed。Cron 表达式为 `*/5 * * * *`（UTC）。
+- ingestion_job_events 追加 created/processing_started/processing_succeeded/retry_scheduled/processing_failed/cancelled 等状态事件；对应的管理操作写入 audit_log。日志不保存租约 token。
+- CI：commit 313d18ee815678f796f818e0ca42e75ab859d5e9，run 52002982929 成功；覆盖租约辅助函数、claim/heartbeat/complete/fail/retry/recovery 和独立 HTML build。
+- Worker 已部署到 persona-mirror-dev-api：Version 17，Version ID 8b684133-6afd-4777-997d-5d34ce38d777，Deployment ID a898ca86-9004-4693-84d8-d9218ccebd87，流量 100%。原 D1 与 8 个 Secret binding 保持；observability/compatibility date/usage model 未变。
+- 真实 D1 对 claim、过期回收、heartbeat、complete、fail、cancel、manual retry 的 9 条核心 SELECT/UPDATE 语句使用 EXPLAIN 验证成功，均 rows_written=0。migration ledger 已登记 0004；people、ingestion_jobs、ingestion_file_manifest、ingestion_job_events、storage_objects、audit_log 当前均为 0 行。
+- 目前 Cron 只负责租约回收，不自动 claim/消费任务；claim API 现供后续自动消费者接入。TXT/JSON/Markdown 内容解析、证据切分、OCR 与实际 Tigris 网络上传验收仍未完成。
 
 ## AI 岗位调度
 
