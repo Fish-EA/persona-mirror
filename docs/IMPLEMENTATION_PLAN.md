@@ -157,6 +157,7 @@
 - 下一步：核对 ATiLink 服务端实现与 AI 供应商保留/删除流程；查明 D1 Time Travel、Tigris 版本/备份及 Cloudflare Logs/Traces 保留；随后补全写入口冻结矩阵和 migration 0006 设计。
 - Tigris 官方文档已确认 ListObjectsV2 / ListObjectVersions 能力；Soft Delete 若启用，普通 DELETE 仅产生可恢复版本（7–90 天，首次启用默认 7 天），永久 purge 必须使用版本 ID；Snapshot 中 live DELETE 不会清除快照副本；Object Lock / Legal Hold 可能阻止删除。
 - 当前 Tigris Bucket 的 Soft Delete、retention window、Snapshot 类型、Object Lock / Legal Hold 实际配置未知。现有 Worker 的 `deletion_status='deleted'` 只代表常规 DELETE 成功/404，不代表永久 purge。
+- Snapshot Bucket 的不带 versionId DELETE 只创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 和所有快照中移除指定版本。若同时启用 Soft Delete，还需 purge 对应的 deleted version。官方提供 ListBuckets + `X-Tigris-Snapshot` 列举快照、ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查快照内容。
 - D1 Time Travel 官方说明为 Free 7 天 / Paid 30 天，账户计划未知；恢复旧时间点可能复活擦除前数据。无逐人墓碑前，需讨论不含 personId 的全局恢复水位，但它会限制可恢复的历史窗口。
 - Worker Logs 目前持久化、10% 采样、query-string redaction 开启；官方最长保留 7 天。Invocation Logs 仍包含 path/headers，不含 body；query redaction 不能清除路径 ID。
 - 当前仅政策确认和设计草案；尚未创建 migration 0006，尚未改代码、执行删除或部署。已应用 migrations 0001–0005 不得修改。
