@@ -1,9 +1,9 @@
 /**
  * Minimal AWS Signature V4 presigning for private S3-compatible object storage.
  *
- * The Worker keeps long-lived credentials. The browser receives only a short-lived
- * URL for one exact object and one HTTP method. Do not expose this module through
- * a public endpoint before admin/share-link authorization has been implemented.
+ * Tigris requires virtual-hosted S3 addressing. PUT requests bind the declared
+ * SHA-256 checksum and content type into the signature; Tigris validates the
+ * checksum against the received bytes before accepting the object.
  */
 import { getStorageConfiguration } from "./provider.mjs";
 
@@ -33,6 +33,14 @@ function canonicalQuery(entries) {
     .join("&");
 }
 
+function hexToBase64(hex) {
+  if (typeof hex !== "string" || !/^[a-f0-9]{64}$/.test(hex)) {
+    throw new TypeError("sha256 must be a lowercase 64-character SHA-256 hex digest");
+  }
+  const bytes = hex.match(/.{2}/g).map((byte) => Number.parseInt(byte, 16));
+  return btoa(String.fromCharCode(...bytes));
+}
+
 async function hmac(key, message) {
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
@@ -52,7 +60,7 @@ async function signingKey(secret, date, region) {
 }
 
 function formatAmzDate(date) {
-  return date.toISOString().replace(/[:-]/g, "").replace(/\.\d{3}Z$/, "Z");
+  return date.toISOString().replace(/[:-]/g, "").replace(/\\.\\d{3}Z$/, "Z");
 }
 
 export async function createPresignedObjectUrl({
@@ -62,6 +70,7 @@ export async function createPresignedObjectUrl({
   expiresInSeconds = 300,
   now = new Date(),
   contentType = "application/octet-stream",
+  checksumSha256,
 } = {}) {
   const config = getStorageConfiguration(env);
   if (!config.configured) {
@@ -69,8 +78,8 @@ export async function createPresignedObjectUrl({
   }
 
   const verb = String(method || "").toUpperCase();
-  if (verb !== "GET" && verb !== "PUT") {
-    throw new TypeError("Only GET and PUT presigned URLs are supported");
+  if (!["GET", "HEAD", "PUT", "DELETE"].includes(verb)) {
+    throw new TypeError("Only GET, HEAD, PUT, and DELETE presigned URLs are supported");
   }
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > 900) {
     throw new RangeError("expiresInSeconds must be between 1 and 900");
@@ -82,44 +91,76 @@ export async function createPresignedObjectUrl({
     throw new TypeError("contentType must be a non-empty string of at most 200 characters");
   }
 
+  const headers = { host: "" };
+  if (verb === "PUT") {
+    if (typeof checksumSha256 !== "string") {
+      throw new TypeError("PUT presigning requires a SHA-256 checksum");
+    }
+    headers["content-type"] = contentType.trim();
+    headers["x-amz-checksum-sha256"] = hexToBase64(checksumSha256);
+    headers["x-amz-meta-sha256"] = checksumSha256;
+  }
+
   const endpoint = new URL(config.endpoint);
+  if (config.provider === "tigris") {
+    // Tigris requires virtual-hosted addressing: bucket.t3.storage.dev/key.
+    endpoint.hostname = config.bucket + "." + endpoint.hostname;
+    endpoint.pathname = endpoint.pathname.replace(/\\/+$/, "");
+  }
+  headers.host = endpoint.host;
+
   const amzDate = formatAmzDate(now);
   const shortDate = amzDate.slice(0, 8);
   const scope = shortDate + "/" + config.region + "/s3/aws4_request";
   const encodedKey = encodeObjectKey(objectKey);
-  const basePath = endpoint.pathname.replace(/\/+$/, "");
-  const canonicalUri = basePath + "/" + encodeRfc3986(config.bucket) + "/" + encodedKey;
+  const basePath = endpoint.pathname.replace(/\\/+$/, "");
+  const canonicalUri = config.provider === "tigris"
+    ? basePath + "/" + encodedKey
+    : basePath + "/" + encodeRfc3986(config.bucket) + "/" + encodedKey;
 
+  const signedHeaders = Object.keys(headers).sort().join(";");
+  const canonicalHeaderString = Object.keys(headers).sort()
+    .map((name) => name + ":" + headers[name].trim() + "\\n")
+    .join("");
   const params = [
     ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
     ["X-Amz-Credential", config.accessKeyId + "/" + scope],
     ["X-Amz-Date", amzDate],
     ["X-Amz-Expires", String(expiresInSeconds)],
-    ["X-Amz-SignedHeaders", "host"],
+    ["X-Amz-SignedHeaders", signedHeaders],
   ];
   const query = canonicalQuery(params);
   const canonicalRequest = [
     verb,
     canonicalUri,
     query,
-    "host:" + endpoint.host + "\n",
-    "host",
+    canonicalHeaderString,
+    signedHeaders,
     "UNSIGNED-PAYLOAD",
-  ].join("\n");
+  ].join("\\n");
   const stringToSign = [
     "AWS4-HMAC-SHA256",
     amzDate,
     scope,
     toHex(await crypto.subtle.digest("SHA-256", encoder.encode(canonicalRequest))),
-  ].join("\n");
+  ].join("\\n");
   const key = await signingKey(config.secretAccessKey, shortDate, config.region);
   const signature = toHex(await hmac(key, stringToSign));
+
+  const requestHeaders = {};
+  if (verb === "PUT") {
+    requestHeaders["Content-Type"] = headers["content-type"];
+    requestHeaders["x-amz-checksum-sha256"] = headers["x-amz-checksum-sha256"];
+    requestHeaders["x-amz-meta-sha256"] = headers["x-amz-meta-sha256"];
+  }
 
   return {
     url: endpoint.origin + canonicalUri + "?" + query + "&X-Amz-Signature=" + signature,
     method: verb,
-    headers: verb === "PUT" ? { "Content-Type": contentType.trim() } : {},
+    headers: requestHeaders,
     objectKey,
     expiresAt: new Date(now.getTime() + expiresInSeconds * 1000).toISOString(),
   };
 }
+
+export { hexToBase64 };
