@@ -320,6 +320,75 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
+          if (sql.startsWith("UPDATE ingestion_jobs")) {
+            let row = null;
+            if (sql.includes("SET status = 'running'")) {
+              row = state.importJobs.find((item) => item.id === params[4] && item.status === "queued" &&
+                item.available_at <= params[5] && item.attempts < item.max_attempts);
+              const files = state.importFiles.filter((file) => file.job_id === params[4] && !file.deleted_at);
+              const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
+              if (row && person && files.length && files.every((file) => file.upload_status === "uploaded")) {
+                row.status = "running"; row.attempts += 1; row.started_at = params[0];
+                row.lease_expires_at = params[1]; row.lease_token = params[2]; row.updated_at = params[3];
+                row.error_code = null;
+                return { success: true, meta: { changes: 1 } };
+              }
+              return { success: true, meta: { changes: 0 } };
+            }
+            if (sql.includes("SET lease_expires_at = ?")) {
+              row = state.importJobs.find((item) => item.id === params[2] && item.person_id === params[3] &&
+                item.status === "running" && item.lease_token === params[4] && item.lease_expires_at > params[5]);
+              if (row) { row.lease_expires_at = params[0]; row.updated_at = params[1]; }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+            if (sql.includes("SET status = 'succeeded'")) {
+              row = state.importJobs.find((item) => item.id === params[3] && item.person_id === params[4] &&
+                item.status === "running" && item.lease_token === params[5] && item.lease_expires_at > params[6]);
+              if (row) {
+                row.status = "succeeded"; row.result_json = params[0]; row.completed_at = params[1];
+                row.updated_at = params[2]; row.started_at = null; row.lease_expires_at = null; row.lease_token = null;
+              }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+            if (sql.includes("SET status = ?") && sql.includes("last_error_at = ?")) {
+              row = state.importJobs.find((item) => item.id === params[6] && item.person_id === params[7] &&
+                item.status === "running" && item.lease_token === params[8] && item.lease_expires_at > params[9]);
+              if (row) {
+                row.status = params[0]; row.available_at = params[1]; row.error_code = params[2];
+                row.last_error_at = params[3]; row.completed_at = params[4]; row.updated_at = params[5];
+                row.started_at = null; row.lease_expires_at = null; row.lease_token = null;
+              }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+            if (sql.includes("SET status = 'cancelled'")) {
+              row = state.importJobs.find((item) => item.id === params[3] && item.person_id === params[4] &&
+                ["queued", "running"].includes(item.status));
+              if (row) {
+                row.status = "cancelled"; row.cancelled_at = params[0]; row.completed_at = params[1];
+                row.updated_at = params[2]; row.started_at = null; row.lease_expires_at = null; row.lease_token = null;
+              }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+            if (sql.includes("SET status = 'queued'") && sql.includes("attempts = 0")) {
+              row = state.importJobs.find((item) => item.id === params[3] && item.person_id === params[4] && item.status === "failed");
+              if (row) {
+                row.status = "queued"; row.attempts = 0; row.error_code = null; row.available_at = params[0];
+                row.last_error_at = params[1]; row.updated_at = params[2]; row.started_at = null;
+                row.lease_expires_at = null; row.lease_token = null; row.completed_at = null; row.cancelled_at = null;
+              }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+            if (sql.includes("lease_expires_at <= ?")) {
+              row = state.importJobs.find((item) => item.id === params[6] && item.status === "running" &&
+                item.lease_token === params[7] && item.lease_expires_at <= params[8]);
+              if (row) {
+                row.status = params[0]; row.available_at = params[1]; row.error_code = params[2];
+                row.last_error_at = params[3]; row.updated_at = params[4]; row.completed_at = params[5];
+                row.started_at = null; row.lease_expires_at = null; row.lease_token = null;
+              }
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
+          }
           if (sql.startsWith("UPDATE ingestion_file_manifest SET upload_status = 'uploaded'")) {
             const row = state.importFiles.find((item) =>
               item.id === params[2] && item.person_id === params[3] &&
