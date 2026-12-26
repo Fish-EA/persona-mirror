@@ -20,8 +20,8 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 - Worker 保存 Tigris Access Key ID 与 Secret Access Key，作为 Worker Secrets。
 - D1 只保存对象 key、哈希、MIME、大小、所属档案、提供商名称，不保存访问密钥或可公开的长期 URL。
 - Worker 使用 AWS Signature Version 4 为单个对象生成短时预签名 URL。
-- 浏览器只得到单对象、单 HTTP 方法、最多 15 分钟有效的链接。
-- 默认上传有效期建议 5 分钟；下载链接建议 5 分钟。
+- 预签名 URL 仅由 Worker 在服务端内部调用 Tigris；当前浏览器不直接取得 Tigris 预签名 URL。浏览器只向同源 Worker 上传请求体，Worker 流式转发到 Tigris。
+- 当前 Worker 内部 PUT 签名有效期最多 5 分钟，HEAD / DELETE 最多 2 分钟；这些签名不暴露给浏览器。
 - Bucket 保持私有；不启用公共访问，不在前端放 S3 凭据。
 - 对象键使用服务端生成的 UUID 路径，不直接使用用户提供的原始文件名。
 - 上传后由 Worker 校验对象大小、MIME、哈希及用户权限，再更新 D1 元数据。
