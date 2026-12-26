@@ -16,8 +16,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // Intentionally the only public endpoint in this first deployment.
-    // It reports health only and never returns account or personal data.
+    // This is the only implemented endpoint in the first deployment.
+    // It reports service status only and never returns account or personal data.
     if (url.pathname === "/healthz" && request.method === "GET") {
       try {
         if (!env.DB) return json({ ok: false, database: "not_bound" }, 503);
@@ -34,7 +34,7 @@ export default {
       }
     }
 
-    // Do not expose unfinished private APIs on the public workers.dev hostname.
+    // All other routes remain unavailable until authentication and authorization are complete.
     return json({ ok: false, error: "not_found" }, 404);
   },
 };
