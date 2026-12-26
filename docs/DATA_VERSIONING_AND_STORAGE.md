@@ -51,6 +51,14 @@ Cloudflare Workers Logs 当前配置为持久化、10% 采样、query-string red
 - Storj：提供 30 天免费试用、25 GB Object Mount 试用额度，但正式标准计划有最低月费；不适合作为长期零成本默认方案。
 - Backblaze B2：注册页面称无需信用卡，且价格较低，但需要进一步确认账户启用及付费使用的实际方式；作为后备，不在未确认付款限制前接入。
 
+## Tigris 配置入口补充
+
+用户在当前 Tigris 控制台中未找到此前提及的设置，因此项目不再要求反复搜索。按官方文档，Soft Delete 位于 Bucket Settings / Data Management；Snapshot 是 Storage Settings 的 Bucket Type；Object Lock 依赖 Snapshot/对象版本，已有 Bucket 通常通过 CLI/API 启用，Console 的开关主要在创建 Bucket 时出现。实际配置继续标记未知，后续优先通过只读查询核实，绝不擅自启用/修改。
+
+- <https://www.tigrisdata.com/docs/buckets/soft-delete/>
+- <https://www.tigrisdata.com/docs/buckets/snapshots-and-forks/>
+- <https://www.tigrisdata.com/docs/buckets/object-lock/>
+
 ## Tigris 版本、软删除和快照
 
 - Tigris Soft Delete 是 Bucket 级设置；启用时普通 DELETE 会生成可恢复版本，保留期 7–90 天（首次启用默认 7 天），期间仍占用存储。
