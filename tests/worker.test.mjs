@@ -44,6 +44,39 @@ function makeDb() {
       return {
         bind(...values) { params = values; return this; },
         async first() {
+          if (sql.includes("FROM ingestion_jobs j") && sql.includes("j.status = 'queued'")) {
+            const job = state.importJobs.find((item) => {
+              if (item.job_type !== "import" || item.status !== "queued" ||
+                  (item.available_at && item.available_at > params[0]) ||
+                  Number(item.attempts || 0) >= Number(item.max_attempts || 3)) return false;
+              const person = state.people.find((candidate) => candidate.id === item.person_id && !candidate.archived_at);
+              const files = state.importFiles.filter((file) => file.job_id === item.id && !file.deleted_at);
+              return !!person && files.length > 0 && files.every((file) => file.upload_status === "uploaded");
+            });
+            return job ? { id: job.id } : null;
+          }
+          if (sql.includes("SELECT attempts, max_attempts AS maxAttempts") && sql.includes("FROM ingestion_jobs")) {
+            const job = state.importJobs.find((item) =>
+              item.id === params[0] && item.person_id === params[1] && item.job_type === "import" &&
+              item.status === "running" && item.lease_token === params[2] &&
+              item.lease_expires_at > params[3]
+            );
+            return job ? { attempts: job.attempts, maxAttempts: job.max_attempts } : null;
+          }
+          if (sql.includes("SELECT attempts FROM ingestion_jobs") && sql.includes("status = 'failed'")) {
+            const job = state.importJobs.find((item) =>
+              item.id === params[0] && item.person_id === params[1] && item.job_type === "import" && item.status === "failed"
+            );
+            return job ? { attempts: job.attempts } : null;
+          }
+          if (sql.includes("FROM ingestion_jobs WHERE id = ? AND lease_token = ?")) {
+            const job = state.importJobs.find((item) => item.id === params[0] && item.lease_token === params[1]);
+            return job ? {
+              id: job.id, personId: job.person_id, jobType: job.job_type,
+              status: job.status, attempts: job.attempts, maxAttempts: job.max_attempts,
+              leaseExpiresAt: job.lease_expires_at, createdAt: job.created_at, startedAt: job.started_at,
+            } : null;
+          }
           if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
           if (sql.includes("FROM ingestion_file_manifest f") && sql.includes("JOIN people p")) {
             const row = state.importFiles.find((item) =>
@@ -128,6 +161,30 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM ingestion_jobs") && sql.includes("lease_expires_at <= ?")) {
+            return {
+              results: state.importJobs.filter((job) =>
+                job.job_type === "import" && job.status === "running" && job.lease_token &&
+                job.lease_expires_at && job.lease_expires_at <= params[0]
+              ).slice(0, Number(params[1])).map((job) => ({
+                id: job.id, personId: job.person_id, attempts: job.attempts,
+                maxAttempts: job.max_attempts, leaseToken: job.lease_token,
+              })),
+            };
+          }
+          if (sql.includes("FROM ingestion_file_manifest WHERE job_id = ?")) {
+            return {
+              results: state.importFiles.filter((item) => item.job_id === params[0] && !item.deleted_at)
+                .sort((a, b) => a.created_at.localeCompare(b.created_at))
+                .map((item) => ({
+                  id: item.id, sourceKind: item.source_kind, origin: item.origin,
+                  originalFilename: item.original_filename, contentType: item.content_type,
+                  sizeBytes: item.size_bytes, sha256: item.sha256,
+                  objectKey: item.object_key, storageObjectId: item.storage_object_id || null,
+                  uploadStatus: item.upload_status,
+                })),
+            };
+          }
           if (sql.includes("FROM ingestion_file_manifest f") && sql.includes("f.person_id = ?")) {
             return {
               results: state.importFiles
