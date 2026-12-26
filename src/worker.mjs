@@ -6,6 +6,7 @@ import { getStorageConfiguration } from "./storage/provider.mjs";
 import { uploadAndVerifyObject, deleteStoredObject } from "./storage/object-operations.mjs";
 import { computeImportRetryDelayMs, createImportLeaseExpiry, isValidImportLeaseToken, IMPORT_RECOVERY_BATCH_SIZE } from "./ingestion/jobs.mjs";
 import { extractImportJob, persistImportJobEvidence, recordImportProcessingFailure } from "./ingestion/processor.mjs";
+import { computeFileDeleteRetryDelayMs, getFileDeleteErrorCode, FILE_DELETE_RECOVERY_BATCH_SIZE } from "./ingestion/deletions.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -694,11 +695,13 @@ async function handlePersonImports(request, env, admin, url, personId) {
         "j.error_code AS errorCode, j.created_at AS createdAt,",
         "j.available_at AS availableAt, j.started_at AS startedAt,",
         "j.lease_expires_at AS leaseExpiresAt, j.completed_at AS completedAt,",
-        "j.updated_at AS updatedAt, COUNT(f.id) AS fileCount,",
-        "SUM(CASE WHEN f.upload_status IN ('pending_upload','failed') THEN 1 ELSE 0 END) AS pendingUploadCount,",
-        "COALESCE(SUM(f.size_bytes), 0) AS totalBytes",
+        "j.updated_at AS updatedAt,",
+        "SUM(CASE WHEN f.deleted_at IS NULL THEN 1 ELSE 0 END) AS fileCount,",
+        "SUM(CASE WHEN f.deleted_at IS NULL AND f.upload_status IN ('pending_upload','failed') THEN 1 ELSE 0 END) AS pendingUploadCount,",
+        "SUM(CASE WHEN f.deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS deletedFileCount,",
+        "COALESCE(SUM(CASE WHEN f.deleted_at IS NULL THEN f.size_bytes ELSE 0 END), 0) AS totalBytes",
         "FROM ingestion_jobs j",
-        "LEFT JOIN ingestion_file_manifest f ON f.job_id = j.id AND f.deleted_at IS NULL",
+        "LEFT JOIN ingestion_file_manifest f ON f.job_id = j.id",
         "WHERE j.person_id = ? AND j.job_type = 'import'",
         "GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT ?",
       ].join(" ");
@@ -708,9 +711,11 @@ async function handlePersonImports(request, env, admin, url, personId) {
           "SELECT f.id, f.job_id AS jobId, f.source_kind AS sourceKind,",
           "f.original_filename AS originalFilename, f.content_type AS contentType,",
           "f.size_bytes AS sizeBytes, f.sha256, f.upload_status AS uploadStatus,",
+          "f.deletion_status AS deletionStatus, f.delete_error_code AS deletionErrorCode,",
+          "f.delete_available_at AS deletionRetryAt, f.deleted_at AS deletedAt,",
           "f.created_at AS createdAt, f.uploaded_at AS uploadedAt",
           "FROM ingestion_file_manifest f",
-          "WHERE f.person_id = ? AND f.deleted_at IS NULL",
+          "WHERE f.person_id = ?",
           "ORDER BY f.created_at DESC, f.id DESC LIMIT ?",
         ].join(" ")).bind(personId, limit * 10).all(),
       ]);
@@ -1310,6 +1315,219 @@ async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, f
   }
 }
 
+async function finalizeImportFileDeletion(DB, file, now = new Date().toISOString()) {
+  const batch = await DB.batch([
+    DB.prepare([
+      "UPDATE ingestion_file_manifest",
+      "SET deletion_status = 'deleted', delete_available_at = NULL, delete_error_code = NULL",
+      "WHERE id = ? AND deletion_status = 'pending' AND deleted_at IS NOT NULL",
+    ].join(" ")).bind(file.id),
+    DB.prepare([
+      "UPDATE storage_objects SET deleted_at = COALESCE(deleted_at, ?)",
+      "WHERE id = ? AND object_key = ?",
+    ].join(" ")).bind(now, file.storageObjectId || "", file.objectKey),
+    DB.prepare([
+      "INSERT INTO ingestion_file_events (id, file_id, job_id, event_type, details_json, created_by, created_at)",
+      "SELECT ?, ?, ?, 'delete_completed', ?, ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND deletion_status = 'deleted')",
+    ].join(" ")).bind(
+      crypto.randomUUID(), file.id, file.jobId,
+      JSON.stringify({ objectDeleted: true }), file.actorId || null, now, file.id,
+    ),
+    DB.prepare([
+      "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+      "SELECT ?, ?, 'import.file.delete_completed', 'ingestion_file', ?, ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND deletion_status = 'deleted')",
+    ].join(" ")).bind(
+      crypto.randomUUID(), file.actorId || null, file.id,
+      JSON.stringify({ jobId: file.jobId, rawObjectDeleted: true }), now, file.id,
+    ),
+  ]);
+  return Number(batch?.[0]?.meta?.changes || 0) === 1;
+}
+
+async function recordImportFileDeleteRetry(DB, file, errorCode, now = new Date().toISOString()) {
+  const attempts = Math.max(1, Number(file.deleteAttempts || 0) + 1);
+  const availableAt = new Date(Date.parse(now) + computeFileDeleteRetryDelayMs(attempts)).toISOString();
+  const details = JSON.stringify({ errorCode, attempts, availableAt });
+  const batch = await DB.batch([
+    DB.prepare([
+      "UPDATE ingestion_file_manifest",
+      "SET delete_attempts = ?, delete_available_at = ?, delete_error_code = ?",
+      "WHERE id = ? AND deletion_status = 'pending' AND deleted_at IS NOT NULL",
+    ].join(" ")).bind(attempts, availableAt, errorCode, file.id),
+    DB.prepare([
+      "INSERT INTO ingestion_file_events (id, file_id, job_id, event_type, details_json, created_by, created_at)",
+      "SELECT ?, ?, ?, 'delete_retry_scheduled', ?, ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND deletion_status = 'pending' AND delete_attempts = ?)",
+    ].join(" ")).bind(
+      crypto.randomUUID(), file.id, file.jobId, details, file.actorId || null, now, file.id, attempts,
+    ),
+    DB.prepare([
+      "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+      "SELECT ?, ?, 'import.file.delete_retry_scheduled', 'ingestion_file', ?, ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND deletion_status = 'pending' AND delete_attempts = ?)",
+    ].join(" ")).bind(
+      crypto.randomUUID(), file.actorId || null, file.id, details, now, file.id, attempts,
+    ),
+  ]);
+  return Number(batch?.[0]?.meta?.changes || 0) === 1
+    ? { attempts, availableAt, errorCode }
+    : null;
+}
+
+async function recoverPendingImportFileDeletions(env, now = new Date().toISOString()) {
+  const result = await env.DB.prepare([
+    "SELECT id, job_id AS jobId, object_key AS objectKey,",
+    "storage_object_id AS storageObjectId, delete_attempts AS deleteAttempts",
+    "FROM ingestion_file_manifest",
+    "WHERE deletion_status = 'pending' AND deleted_at IS NOT NULL",
+    "AND (delete_available_at IS NULL OR delete_available_at <= ?)",
+    "ORDER BY delete_available_at, deleted_at, id LIMIT ?",
+  ].join(" ")).bind(now, FILE_DELETE_RECOVERY_BATCH_SIZE).all();
+
+  let deleted = 0;
+  let rescheduled = 0;
+  for (const row of result.results || []) {
+    let deletion;
+    try {
+      deletion = await deleteStoredObject({ env, objectKey: row.objectKey });
+    } catch {
+      deletion = { ok: false, reason: getStorageConfiguration(env).configured
+        ? "storage_unavailable" : "storage_not_configured" };
+    }
+    if (deletion?.ok) {
+      if (await finalizeImportFileDeletion(env.DB, row, new Date().toISOString())) deleted += 1;
+      continue;
+    }
+    const errorCode = getFileDeleteErrorCode(deletion) || "storage_delete_unavailable";
+    if (await recordImportFileDeleteRetry(env.DB, row, errorCode, new Date().toISOString())) rescheduled += 1;
+  }
+  return { deleted, rescheduled };
+}
+
+async function handlePersonImportFileDelete(request, env, admin, url, personId, fileId) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  try {
+    const file = await env.DB.prepare([
+      "SELECT f.id, f.job_id AS jobId, f.object_key AS objectKey,",
+      "f.storage_object_id AS storageObjectId, f.upload_status AS uploadStatus,",
+      "f.deletion_status AS deletionStatus, f.delete_attempts AS deleteAttempts,",
+      "f.deleted_at AS deletedAt, j.status AS jobStatus",
+      "FROM ingestion_file_manifest f",
+      "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
+      "JOIN ingestion_jobs j ON j.id = f.job_id AND j.person_id = f.person_id",
+      "WHERE f.id = ? AND f.person_id = ? LIMIT 1",
+    ].join(" ")).bind(fileId, personId).first();
+    if (!file) return notFound();
+
+    if (file.deletionStatus !== "active" || file.deletedAt) {
+      return json({
+        ok: true,
+        alreadyRequested: true,
+        deletionStatus: file.deletionStatus || "pending",
+        retryAt: file.deleteAvailableAt || null,
+      }, file.deletionStatus === "deleted" ? 200 : 202);
+    }
+    if (file.jobStatus === "running") {
+      return json({ ok: false, error: "import_job_processing" }, 409);
+    }
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const now = new Date().toISOString();
+    const details = JSON.stringify({
+      personId, jobId: file.jobId, previousUploadStatus: file.uploadStatus,
+      rawObjectOnly: true,
+    });
+    const batch = await env.DB.batch([
+      env.DB.prepare([
+        "UPDATE ingestion_file_manifest",
+        "SET upload_status = 'deleted', deleted_at = ?, deletion_status = 'pending',",
+        "delete_attempts = 0, delete_available_at = ?, delete_error_code = NULL",
+        "WHERE id = ? AND person_id = ? AND deleted_at IS NULL AND deletion_status = 'active'",
+        "AND EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND status != 'running')",
+      ].join(" ")).bind(now, now, fileId, personId, file.jobId),
+      env.DB.prepare([
+        "UPDATE ingestion_jobs",
+        "SET status = 'cancelled', cancelled_at = ?, completed_at = ?, updated_at = ?,",
+        "started_at = NULL, lease_expires_at = NULL, lease_token = NULL, error_code = 'all_import_files_deleted'",
+        "WHERE id = ? AND person_id = ? AND status = 'queued'",
+        "AND NOT EXISTS (SELECT 1 FROM ingestion_file_manifest",
+        "WHERE job_id = ? AND deleted_at IS NULL AND deletion_status = 'active')",
+      ].join(" ")).bind(now, now, now, file.jobId, personId, file.jobId),
+      env.DB.prepare([
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+        "SELECT ?, ?, 'cancelled', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = ? AND status = 'cancelled'",
+        "AND error_code = 'all_import_files_deleted' AND cancelled_at = ?)",
+      ].join(" ")).bind(
+        crypto.randomUUID(), file.jobId,
+        JSON.stringify({ reason: "all_import_files_deleted", fileId }),
+        admin.id, now, file.jobId, now,
+      ),
+      env.DB.prepare([
+        "INSERT INTO ingestion_file_events (id, file_id, job_id, event_type, details_json, created_by, created_at)",
+        "SELECT ?, ?, ?, 'delete_requested', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND deletion_status = 'pending')",
+      ].join(" ")).bind(
+        crypto.randomUUID(), fileId, file.jobId, details, admin.id, now, fileId,
+      ),
+      env.DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, ?, 'import.file.delete_requested', 'ingestion_file', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND deletion_status = 'pending')",
+      ].join(" ")).bind(
+        crypto.randomUUID(), admin.id, fileId, details, now, fileId,
+      ),
+    ]);
+    if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: "import_file_delete_conflict" }, 409);
+    }
+
+    let deletion;
+    try {
+      deletion = await deleteStoredObject({ env, objectKey: file.objectKey });
+    } catch {
+      deletion = { ok: false, reason: getStorageConfiguration(env).configured
+        ? "storage_unavailable" : "storage_not_configured" };
+    }
+
+    if (deletion?.ok) {
+      const completed = await finalizeImportFileDeletion(
+        env.DB, { ...file, actorId: admin.id }, new Date().toISOString(),
+      );
+      if (completed) {
+        return json({
+          ok: true, deletionStatus: "deleted", rawObjectDeleted: true,
+          evidenceRetained: file.jobStatus === "succeeded",
+        });
+      }
+    }
+
+    const errorCode = getFileDeleteErrorCode(deletion) || "storage_delete_unavailable";
+    const retry = await recordImportFileDeleteRetry(
+      env.DB, { ...file, actorId: admin.id }, errorCode, new Date().toISOString(),
+    );
+    return json({
+      ok: true,
+      deletionStatus: "pending",
+      retryAt: retry?.availableAt || null,
+      errorCode,
+      evidenceRetained: file.jobStatus === "succeeded",
+    }, 202);
+  } catch {
+    return json({ ok: false, error: "database_or_storage_unavailable" }, 503);
+  }
+}
+
 async function handlePersonImportUpload(request, env, admin, url, personId, fileId) {
   let storedObjectKey = null;
   if (request.method !== "POST") {
@@ -1337,11 +1555,12 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       "SELECT f.id, f.person_id AS personId, f.job_id AS jobId,",
       "f.original_filename AS originalFilename, f.content_type AS contentType,",
       "f.size_bytes AS sizeBytes, f.sha256, f.object_key AS objectKey,",
-      "f.upload_status AS uploadStatus",
+      "f.upload_status AS uploadStatus, f.deletion_status AS deletionStatus",
       "FROM ingestion_file_manifest f",
       "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
       "JOIN ingestion_jobs j ON j.id = f.job_id AND j.status NOT IN ('cancelled')",
-      "WHERE f.id = ? AND f.person_id = ? AND f.deleted_at IS NULL LIMIT 1",
+      "WHERE f.id = ? AND f.person_id = ? AND f.deleted_at IS NULL",
+      "AND f.deletion_status = 'active' LIMIT 1",
     ].join(" ")).bind(fileId, personId).first();
 
     if (!file) return notFound();
@@ -1416,7 +1635,7 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
         "UPDATE ingestion_file_manifest",
         "SET upload_status = 'uploaded', storage_object_id = ?, uploaded_at = ?",
         "WHERE id = ? AND person_id = ? AND upload_status IN ('pending_upload','failed')",
-        "AND deleted_at IS NULL",
+        "AND deleted_at IS NULL AND deletion_status = 'active'",
         "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ? AND p.archived_at IS NULL)",
         "AND EXISTS (SELECT 1 FROM ingestion_jobs j WHERE j.id = ? AND j.status != 'cancelled')",
       ].join(" ")).bind(
@@ -1430,7 +1649,7 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
         "f.content_type, f.size_bytes, f.sha256, 'server', ?, ?",
         "FROM ingestion_file_manifest f",
         "WHERE f.id = ? AND f.storage_object_id = ? AND f.upload_status = 'uploaded'",
-        "AND f.deleted_at IS NULL",
+        "AND f.deleted_at IS NULL AND f.deletion_status = 'active'",
       ].join(" ")).bind(
         storageObjectId, configuredStorage.provider, configuredStorage.bucket,
         admin.id, now, fileId, storageObjectId,
@@ -1640,6 +1859,11 @@ async function handleAdmin(request, env, ctx, url) {
   }
   if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "imports" &&
+      segments[6] && segments[7] === "delete") {
+    return handlePersonImportFileDelete(request, env, admin, url, segments[4], segments[6]);
+  }
+  if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "imports" &&
       segments[6] && segments[7] === "upload") {
     return handlePersonImportUpload(request, env, admin, url, segments[4], segments[6]);
   }
@@ -1686,6 +1910,7 @@ export default {
       ? new Date(scheduledAt).toISOString()
       : new Date().toISOString();
 
+    await recoverPendingImportFileDeletions(env, now);
     await recoverExpiredImportJobs(env.DB, now);
 
     // Handle at most one ready text import per scheduled invocation. Every
