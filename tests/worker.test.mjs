@@ -354,7 +354,7 @@ function makeDb() {
               }
               return { success: true, meta: { changes: row ? 1 : 0 } };
             }
-            if (sql.includes("SET status = ?") && sql.includes("last_error_at = ?")) {
+            if (sql.includes("SET status = ?") && sql.includes("last_error_at = ?") && sql.includes("lease_expires_at > ?")) {
               row = state.importJobs.find((item) => item.id === params[6] && item.person_id === params[7] &&
                 item.status === "running" && item.lease_token === params[8] && item.lease_expires_at > params[9]);
               if (row) {
