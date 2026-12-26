@@ -54,7 +54,7 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 - 现有 Worker 的 `deleteStoredObject()` 只对单个 object key 发送标准 S3 DELETE；它没有列举人物前缀对象、列举版本、永久 purge soft-deleted version 或处理 Snapshot。
 - Tigris 官方 S3 API 支持 ListObjectsV2（prefix / pagination）、ListObjectVersions 及 version-aware delete。
 - Tigris Soft Delete 由 Bucket 级设置控制。若启用，普通 DELETE 会变成可恢复删除；保留 7–90 天，首次启用默认 7 天。已删除对象在保留期内继续占用存储。永久清除必须按每个 deleted version 的 versionId 调用 purge，并带 `X-Tigris-Soft-Delete: true`。
-- Snapshot Bucket 启用了对象版本能力；不带 versionId 的普通 DELETE 只创建 delete marker，旧版本仍可能可读。按 versionId 删除会从 Bucket 与所有快照中清除该版本；若 Soft Delete 启用，还需使用专门的 Soft Delete purge。可以用 ListBuckets + `X-Tigris-Snapshot` 列举快照，并用 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查快照内容。Object Lock / Legal Hold / retention 也可能拒绝永久删除。
+- Snapshot Bucket 启用了对象版本能力；不带 versionId 的普通 DELETE 只创建 delete marker，旧版本仍可能可读。按 versionId 删除会从 Bucket 与所有快照中清除该版本；若 Soft Delete 启用，还需使用专门的 Soft Delete purge。可以用 ListBuckets + `X-Tigris-Snapshot` 列举快照，并用 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查快照内容。Object Lock / Legal Hold / retention 也可能拒绝永久删除。Object Lock 依赖 Snapshot/对象版本，不是所有 Regular Bucket 都有的通用设置；Tigris 官方文档说明已有 Bucket 通常需先启用 Snapshot，再通过 CLI/API 启用 Object Lock，Console 的 Object Lock 开关主要在创建 Bucket 时出现。
 - 当前没有检查实际 Bucket 的 Soft Delete、retention、Snapshot、Object Lock / Legal Hold 配置；也没有真实 Tigris 网络验证。不得把单文件删除 API 返回 `deleted` 当成永久擦除证明。
 - 人物级清理需列举 `people/{personId}/` 下所有 live objects、deleted versions 和快照副本，再与 D1 manifest / storage_objects 对账；分页未完成、孤立对象未处理或永久 purge 未确认时不得完成。
 
