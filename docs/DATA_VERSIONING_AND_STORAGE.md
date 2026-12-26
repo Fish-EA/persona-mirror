@@ -21,6 +21,10 @@ Cloudflare D1 Time Travel 在 Workers Free 计划默认保留最近 7 天，Work
 
 D1 Time Travel 不是长期档案历史的替代品。应用级 revisions 用于用户日常回滚；Time Travel 用于整库故障恢复。后续仍应定期导出数据库到独立存储，形成跨账户备份。
 
+**隐私擦除注意：** Cloudflare 官方文档当前说明 Workers Free 的 D1 Time Travel 保留 7 天，Workers Paid 保留 30 天；本项目账户计划尚未核实。恢复到擦除之前的时间点会原地覆盖数据库，可能重新带回被删除人物的数据。实施 A 政策前，必须决定如何禁止不安全的旧时间点恢复。
+
+Cloudflare Workers Logs 当前配置为持久化、10% 采样、query-string redaction 开启。官方说明最长保留 7 天；Invocation Logs 含请求 URL/path/headers，不含请求 body。Query-string redaction 不会自动清理路径中的标识符，也不替代应用日志脱敏。
+
 ## 原始文件对象存储
 
 ### Tigris（账户与 Worker Secrets 已配置；真实网络验收待完成）
@@ -46,6 +50,14 @@ D1 Time Travel 不是长期档案历史的替代品。应用级 revisions 用于
 - Supabase Storage：免费层官方列出 1 GB 文件存储和 5 GB 出网；免费项目若一周不活跃会暂停。支持 S3 兼容 API，但 S3 versioning 语义尚未支持。适合小规模试验，不作为首选档案库。
 - Storj：提供 30 天免费试用、25 GB Object Mount 试用额度，但正式标准计划有最低月费；不适合作为长期零成本默认方案。
 - Backblaze B2：注册页面称无需信用卡，且价格较低，但需要进一步确认账户启用及付费使用的实际方式；作为后备，不在未确认付款限制前接入。
+
+## Tigris 版本、软删除和快照
+
+- Tigris Soft Delete 是 Bucket 级设置；启用时普通 DELETE 会生成可恢复版本，保留期 7–90 天（首次启用默认 7 天），期间仍占用存储。
+- Tigris Snapshot Bucket 会启用对象版本能力；删除 live object 不影响旧 snapshots。永久 purge 需要按具体 versionId 清理。
+- 官方 S3 API 支持 ListObjectsV2 / ListObjectVersions（含前缀与分页能力）；项目代码目前尚未接入这些枚举/版本清理逻辑。
+- 当前 Bucket 是否启用 Soft Delete、Snapshot、Object Lock / Legal Hold 尚未核实。单次 DELETE 成功不能被理解为永久擦除。
+- 参考：<https://www.tigrisdata.com/docs/buckets/soft-delete/>、<https://www.tigrisdata.com/docs/snapshots/>、<https://www.tigrisdata.com/docs/api/s3/>.
 
 ## 目前状态
 
