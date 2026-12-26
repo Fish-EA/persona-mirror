@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 0ec5d9c819fbd37292742fc3e6e110c229538f15，52 项测试全部通过，独立 HTML 构建通过。
+- 最新完整 CI：commit cc7b5e4167ddd672c489b8466a391e010c0787c2，53 项测试全部通过，独立 HTML 构建通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -17,9 +17,9 @@
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
 - 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
 - Worker：persona-mirror-dev-api。
-- 当前生效 Worker Version ID：c6358876-6700-4489-9bc6-a73ff744b79f。
-- 当前 Deployment ID：e0b6a569-ef21-47c5-9517-f59a391e4f77，流量比例 100%。
-- 本次上传模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
+- 当前生效 Worker Version ID：33c63e56-4199-4275-99b0-4d27238d7ace。
+- 当前 Deployment ID：bc54447a-a6a0-44c0-b77e-6d962fc35ddb，流量比例 100%。
+- 当前模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
 - workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
@@ -42,18 +42,22 @@
 - 页面和 CSS/JS 静态资源请求均再次执行应用层管理员身份校验；使用严格同源 CSP、no-store、noindex，不加载第三方脚本。
 - 人物工作台支持移动端列表、搜索、新建、详情、编辑名称/备注、软归档与恢复。
 - 人物详情显示关联人格档案、证据条目数与待核验数。
-- 证据只读面板支持按关键词和核验状态筛选、游标分页；每条展示来源类型、发言人、片段预览、发生时间、核验状态与修订次数。
-- 证据列表每页默认 50 条，最大 100 条；查询排除已删除项目，搜索范围为发言人、证据片段和上下文，但 API 不返回完整 context_text 或 provenance_json。
-- 证据面板目前只读，不提供覆盖原始内容的编辑操作；后续校正必须以新增 evidence_revision 的方式实现。
+- 证据列表为只读，支持关键词与核验状态筛选、游标分页；每条展示来源类型、发言人、片段预览、发生时间、核验状态与修订次数。
+- 证据列表每页默认 50 条，最大 100 条；查询排除已删除项目，搜索范围为发言人、证据片段和上下文；列表 API 只返回截断后的 excerpt 预览，不返回完整 context_text 或 provenance_json。
+- 证据详情 API：GET /api/admin/people/:personId/evidence/:evidenceId；返回限定于该人物的未删除证据、完整片段/上下文、来源信息以及最多 50 条历史修订快照，按 revision_number 降序。
+- 证据详情对人物 ID 与证据 ID 双重限定，不能跨人物读取；已删除证据返回 404。
+- 证据面板目前只读，不提供覆盖原始内容或修订快照的编辑操作；未来人工校正必须以新增 evidence_revision 实现。
 - UI 通过 DOM textContent 写入数据，不使用档案/证据数据构造 innerHTML；快速连续搜索的旧请求不会覆盖新结果。
-- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence。
+- 证据搜索框的 Enter 不会触发人物编辑表单提交；详情窗口、修订信息与原始数据使用只读展示。
+- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId。
 - 档案归档为软归档，不删除关联证据或人格历史；档案编辑只允许修改名称和备注。
-- CI 最新为 52 项测试全部通过，覆盖管理员鉴权、页面/资源认证、CSP、档案管理、CSRF Origin 校验、证据筛选/分页/修订计数和独立 HTML 构建。
+- 最新 CI 为 53 项测试全部通过；覆盖管理员鉴权、页面/资源认证、CSP、档案管理、CSRF Origin 校验、证据筛选/分页/修订计数、详情与历史 revision 读取、人物隔离及独立 HTML 构建。
 
 ## 真实 D1 验证边界
 
 - 已用 Cloudflare D1 API 只读核对两条 migration ledger 记录、核心表结构，以及人物/人格/证据 API 涉及的 SQL 查询。
-- 档案列表、人格档案列表、证据核验汇总，以及证据基础列表/筛选/分页 SQL 均在真实 D1 上成功执行；探测使用不存在的临时 ID，未读取个人资料。
+- 档案列表、人格档案列表、证据核验汇总、证据列表/筛选/分页、证据详情和修订快照查询均在真实 D1 上成功执行；探测使用不存在的临时 ID，未读取个人资料。
+- 证据详情和修订快照的只读查询均为 0 行写入，changed_db=false。
 - 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、audit_log=0、admin_users=0。
 - 本轮没有新增/修改 D1 migration，也没有写入、创建或删除任何真实人物、证据、管理员或审计记录。
 - 真实 D1 CRUD/审计端到端、浏览器 UI 交互和 Access 登录流程尚未完成，因为 workers.dev、Preview、Routes、Custom Domain 与 DNS 仍关闭，没有可访问的浏览器入口。
