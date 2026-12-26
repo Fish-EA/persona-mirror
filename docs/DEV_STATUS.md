@@ -6,73 +6,78 @@
 
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
-- 上游仓库未写入；main 未修改；没有创建 PR 或合并。
-- 最近一次完整 CI：commit cb0375ef638762aaaf6279abf20fd296967405a6，49 项测试全部通过，独立 HTML 构建通过。
-- 数据库结构通过编号迁移及 SHA-256 checksum 管理；已经应用的迁移不修改，后续追加新迁移。
+- 上游仓库只读；main 未修改；没有创建 PR 或合并。
+- 最新完整 CI：commit 1101be222332a8b3281bd90cbf611a722ac30a0b，50 项测试全部通过，独立 HTML 构建通过。
+- 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
 
 - 账户：Fish。
-- D1：persona-mirror-dev，区域 WNAM。
+- D1：persona-mirror-dev，区域 WNAM，UUID：a3f4a68f-6804-497a-8ae2-e62051468ced。
 - 迁移 0001 已执行，checksum：sha256:24eafb21bb8efdbaa3db80b092662e3774296e52e363f078f7e718c5db982c4a。
-- 迁移 0002 已执行并核对，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
-- Worker：persona-mirror-dev-api，绑定开发 D1。
-- 当前 Cloudflare 生效 Worker Version ID：6861479d-c55d-4d4f-95d9-e32b806fcf4b；Deployment ID：27108b84-5251-4181-908a-a120b907fa6b，版本流量比例 100%。本轮上传模块为 worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
-- 本轮上传使用 keep_bindings 保留 d1 与 secret_text 绑定；部署后核对 DB 仍指向原 D1 UUID a3f4a68f-6804-497a-8ae2-e62051468ced，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对名称，不读取密钥值。
-- Worker 的 workers.dev 和 Preview 子域名仍关闭；架构检查未发现 Custom Domain 或路由入口，没有开放公网访问地址。
-- 最近一次 Secret 更新已生成并部署新的 Worker 版本，D1 与 Tigris 绑定保持存在。
-- ADMIN_OWNER_EMAIL 与 ADMIN_EMAIL_ALLOWLIST 已作为 Worker Secrets 配置；两者仅包含用户指定的唯一 Owner 邮箱，密钥值不写入仓库文档。
-- Cloudflare Zero Trust 组织已存在，登录域为 little-dream-42d6.cloudflareaccess.com。
-- 已核验 Access 应用 Persona Mirror - Development Worker（ID：ff912356-f497-481d-abf5-b37218a48242），直接关联当前 Worker（destination type：worker）。
-- Access 策略 Persona Mirror - Owner Only（ID：bd5907d0-bfa6-4c6f-b027-1be2f7c10083）只允许指定的 Owner 邮箱，登录提供方限制为 Cloudflare Account Members，Access 会话时长 8 小时。
-- Worker 级 Access 保护已在配置层建立；真正的浏览器登录端到端验收尚待有可用访问域名后进行。workers.dev、Preview、自定义域名与 DNS 仍均未启用，因此没有公网入口。
+- 迁移 0002 已执行，checksum：sha256:fcaa71929fb68a39865433495058b8ef1e8e1cf63ea8fe5bf6903c5d4c397a16。
+- Worker：persona-mirror-dev-api。
+- 当前生效 Worker Version ID：579e47f1-95da-4fe1-a6e7-b4cb4c172bbc。
+- 当前 Deployment ID：ca4c31fd-0bae-4e65-b7d3-e88dd305235d，流量比例 100%。
+- 本次上传模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、admin/assets.mjs。
+- 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
+- 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
+- workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
+- 现有 Worker-level Cloudflare Access 应用仍关联该 Worker；没有修改 Access 规则或允许邮箱。
 
-## 管理员身份验证与档案管理 API
+## Cloudflare Access 与管理员身份
 
-- Worker 管理 API 使用 Cloudflare Access 提供的运行时身份（ctx.access.getIdentity()），不信任客户端自行提交的邮箱或未验证 JWT。
-- 应用层要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
-- 仅配置的 Owner 可以在首次登录时建立首个管理员记录；其他邮箱不能自行提升权限。
-- Owner 与邮箱白名单已写入 Worker Secrets；只有 Cloudflare Access 运行时提供可信身份且邮箱精确匹配后，管理员 API 才会放行。
-- 当前实现包含 Cloudflare Access + 应用层邮箱白名单；独立应用密码 / 二次验证尚未实现，因此正式开放前仍需安全验收。
-- 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员每小时 40 次写入限额和审计记录。
-- 当前已部署 Worker 包含 /api/admin/me、档案列表/创建/搜索/详情/编辑/软归档/恢复 API，以及 /admin 管理页面和同源 CSS/JS 资源。
-- 当前已部署的档案管理 API：
-  - GET /api/admin/people：支持 q 搜索、默认隐藏归档项；includeArchived=1 可列出归档项，单次最多 100 条。
-  - GET /api/admin/people/:id：返回人物档案概况、关联人格档案列表和证据核验状态汇总。
-  - PATCH /api/admin/people/:id：编辑显示名称与备注。
-  - POST /api/admin/people/:id/archive 和 /restore：软归档与恢复，不删除关联证据或历史版本。
-- 编辑、归档和恢复均写入 append-only audit_log；列表与详情不返回原始上传文件内容。
-- 本轮没有新增或修改 D1 迁移；CI 的模拟 D1 测试通过，但扩展 API 尚未在真实 D1 上端到端验收。
-- 「采集室」前端页面尚未实现；后续需先确定它如何在同一 Worker 的 Access 保护下提供静态资源，再开始接入前端。
+- Zero Trust 组织登录域：little-dream-42d6.cloudflareaccess.com。
+- Access 应用：Persona Mirror - Development Worker，ID：ff912356-f497-481d-abf5-b37218a48242，destination type 为 worker，指向当前 Worker。
+- Access 策略：Persona Mirror - Owner Only，ID：bd5907d0-bfa6-4c6f-b027-1be2f7c10083；只允许用户指定的 Owner 邮箱，IdP 限定为 Cloudflare Account Members，会话时长 8 小时。
+- Worker 还会使用 ctx.access.getIdentity() 获取平台验证身份，并与 ADMIN_OWNER_EMAIL / ADMIN_EMAIL_ALLOWLIST 做精确邮箱匹配。
+- 首个 Owner 仅在首次通过 Access 的管理员请求时 bootstrap；真实 D1 当前 admin_users 记录数为 0，尚未发生浏览器端登录，因此 bootstrap 尚未触发。
+- 当前方案依赖 Cloudflare Access + 应用层邮箱白名单；独立应用密码或应用层 MFA 尚未实现，正式公开入口前仍需完成安全验收。
+- 所有管理写操作要求 Origin 与请求 URL 的 origin 完全一致；缺失或不匹配的 Origin 会被拒绝。若 Sec-Fetch-Site 存在，也必须为 same-origin。
+- JSON 请求体限制为 8 KB；每个管理员每小时最多 40 次写操作；档案更新、归档、恢复均写入 append-only audit_log。
 
-- 管理界面支持移动端布局、档案列表/搜索、新建、查看详情、编辑、软归档和恢复；证据与人格版本只显示汇总/基本信息，不在本轮开放编辑。
-- 管理页面使用严格同源 CSP（script-src/style-src/connect-src 'self'）、no-store、noindex；不加载第三方脚本，不使用用户数据拼接 innerHTML。
-- UI 页面路由与 CSS/JS 静态资源都经过管理员身份校验；Worker-level Access Owner-only 应用仍直接关联当前 Worker，8 小时会话设置不变。workers.dev、Preview、Custom Domain、Routes 和 DNS 均保持未启用。
-- CI 增加管理页面认证、资源类型、CSP 和避免 innerHTML 的检查；49 项测试通过，独立 HTML 构建通过。
-- 新增管理 API 与页面已部署到开发 Worker；CI 仍仅使用模拟 D1。由于 workers.dev、Preview、DNS 和路由入口保持关闭，尚未进行真实 D1 CRUD/审计端到端或浏览器交互/登录验收。
-- 尚未完成真实 D1 查询/写入、浏览器端交互与 Access 登录端到端验收。
+## 「采集室」管理界面与 API
 
-- 朋友分享、AI 生成和对象存储操作路由仍未开放。
-- Worker 级 Access 规则会保护此 Worker 后续关联的路由、Custom Domain 和 workers.dev 地址；将来绑定 fishe.qzz.io 时无需为该 Worker 再创建一套重复的 Worker 级保护规则。
+- 管理页面已部署在同一个受 Worker-level Access 保护的 Worker：/admin、/admin/styles.css、/admin/app.js。
+- 源码位于 src/admin/assets.mjs；未修改原有 public/index.html、问卷入口或独立 HTML 构建逻辑。
+- 页面和 CSS/JS 静态资源请求均再次执行应用层管理员身份校验；使用严格同源 CSP、no-store、noindex，不加载第三方脚本。
+- 当前界面支持移动端人物档案列表、关键词搜索、新建、查看详情、编辑名称/备注、软归档与恢复；显示人格档案和证据数量、待核验数量。
+- UI 通过 DOM textContent 写入数据，不使用档案数据构造 innerHTML。
+- 搜索请求带有递增序号；旧请求晚返回时会被忽略，避免旧结果覆盖新搜索结果。
+- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore。
+- 档案归档为软归档，不删除关联证据或人格历史；档案编辑只允许修改名称和备注。
+- CI：50 项测试全部通过，覆盖管理员鉴权、管理页面/静态资源认证、CSP、档案 API、跨来源/缺失 Origin 拒绝，以及搜索竞态保护的静态检查；独立 HTML 构建通过。
+
+## 真实 D1 验证边界
+
+- 已用 Cloudflare D1 API 只读核对两条 migration ledger 记录、核心表结构及管理 API 使用的 SQL 查询。
+- 档案搜索列表、人格档案列表、证据核验汇总三类查询均在真实 D1 上成功执行；探测 ID 为不存在的临时字符串，未读取个人资料。
+- 当前 D1 聚合计数：people=0、persona_profiles=0、evidence_items=0、audit_log=0、admin_users=0。
+- 本轮没有新增/修改 D1 migration，也没有写入、创建或删除任何真实人物、证据、管理员或审计记录。
+- 真实 D1 CRUD/审计端到端、浏览器 UI 交互和 Access 登录流程尚未完成，因为 workers.dev、Preview、Routes、Custom Domain 与 DNS 仍关闭，没有可访问的浏览器入口。
+- 不为测试擅自开启 workers.dev、Preview 或 DNS；后续如需浏览器联调，应先取得明确授权并保持 Access Owner-only 保护。
 
 ## AI 岗位调度
 
 - src/ai/role-router.mjs 已提供五类岗位的能力门槛、上下文限制、质量/均衡/成本策略和手动覆盖逻辑。
-- 岗位调度尚未接入实际生成流水线或管理界面；模型目录也尚无真实模型配置和调用基准。
+- 岗位调度尚未接入真实生成流水线或管理界面；模型目录尚无真实模型配置和调用基准。
 - 未经实测的模型评分仅作估算，不代表质量保证。
 
 ## 对象存储
 
-- 选择：Tigris S3-compatible Object Storage。
-- 用户已确认 Tigris 账户、Bucket 和访问密钥准备完成。
-- Cloudflare Worker Secret 列表已确认存在以下名称：STORAGE_PROVIDER、STORAGE_BUCKET、STORAGE_ENDPOINT、STORAGE_REGION、STORAGE_ACCESS_KEY_ID、STORAGE_SECRET_ACCESS_KEY。
-- 只核对了 Secret 名称，没有读取或回显任何密钥值。
-- 尚未完成真实 Tigris 请求验证，也没有上传任何个人素材或真实聊天数据。
-- 预签名 GET/PUT 实现尚未开放为 API；需等管理员/分享链接鉴权、大小限制、MIME/哈希验证、日志脱敏和删除策略完成后再启用。
+- 选择 Tigris S3-compatible Object Storage；用户已确认账户、Bucket 和访问密钥准备完成。
+- Worker Secrets 已配置 STORAGE_PROVIDER、STORAGE_BUCKET、STORAGE_ENDPOINT、STORAGE_REGION、STORAGE_ACCESS_KEY_ID、STORAGE_SECRET_ACCESS_KEY。
+- 仅核对 Secret 名称，没有读取密钥值。
+- 尚未完成真实 Tigris 请求验证，也没有上传个人素材或聊天数据。
+- 预签名 GET/PUT 实现尚未开放为 API；需要在鉴权、大小限制、MIME/哈希验证、日志脱敏和删除策略完成后再启用。
 
-## 版本恢复
+## 版本恢复与部署边界
 
 1. 代码：Git commits / feature branches。
 2. Schema：numbered SQL migrations + checksum ledger。
-3. 单个档案：append-only persona/evidence revisions；恢复时创建新的 restore revision。
-4. 整库：D1 Time Travel。当前 Workers Free 计划窗口为 7 天，恢复会覆盖目标时间点之后的数据。
+3. 单个档案：append-only persona/evidence revisions；修正时新增 revision。
+4. 整库：D1 Time Travel；恢复会覆盖目标时间点之后的数据。
+5. 所有提交仅发生在用户 Fork 的 feature/cloud-foundation 分支；不上游，不自动创建 PR。
+6. 计划正式访问域名：fishe.qzz.io。qzz.io 当前不在本 Cloudflare 账户的 Zones 中，未添加 DNS 记录或 Worker 路由。
+7. 将来绑定前，先确认 DNS 管理位置与现有记录；若需切换 Zone/Nameservers，先导出现有 DNS 记录并取得用户明确确认。
+8. 不擅自开启 workers.dev、Preview、自定义域名或任何公网路由。
