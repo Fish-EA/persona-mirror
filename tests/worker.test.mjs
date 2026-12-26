@@ -54,9 +54,11 @@ function makeDb() {
             };
           }
           if (sql.includes("FROM evidence_items e") && sql.includes("e.person_id = ? AND e.id = ?")) {
-            const row = state.evidence.find((item) =>
-              item.person_id === params[0] && item.id === params[1] && !item.deleted_at
-            );
+            const row = state.evidence.find((item) => {
+              const person = state.people.find((candidate) => candidate.id === item.person_id);
+              return item.person_id === params[0] && item.id === params[1] && !item.deleted_at &&
+                (!sql.includes("JOIN people p") || !person?.archived_at);
+            });
             if (!row) return null;
             return {
               id: row.id,
