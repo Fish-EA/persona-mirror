@@ -10,6 +10,16 @@ const BASE_HEADERS = {
   "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 };
 
+const PERSON_SELECT = [
+  "SELECT p.id, p.display_name AS displayName, p.notes,",
+  "p.created_at AS createdAt, p.updated_at AS updatedAt, p.archived_at AS archivedAt,",
+  "(SELECT COUNT(*) FROM persona_profiles pp WHERE pp.person_id = p.id AND pp.archived_at IS NULL) AS profileCount,",
+  "(SELECT COUNT(*) FROM evidence_items e WHERE e.person_id = p.id AND e.deleted_at IS NULL) AS evidenceCount,",
+  "(SELECT COUNT(*) FROM evidence_items e WHERE e.person_id = p.id AND e.deleted_at IS NULL AND e.verification_state = 'unreviewed') AS unreviewedEvidenceCount,",
+  "(SELECT MAX(e.created_at) FROM evidence_items e WHERE e.person_id = p.id AND e.deleted_at IS NULL) AS latestEvidenceAt",
+  "FROM people p",
+].join(" ");
+
 function json(payload, status = 200, extraHeaders = {}) {
   const headers = new Headers(BASE_HEADERS);
   for (const [key, value] of Object.entries(extraHeaders)) headers.set(key, value);
@@ -23,7 +33,7 @@ function notFound() {
 async function consumeWriteLimit(DB, adminId) {
   const now = new Date().toISOString();
   const cutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const row = await DB.prepare(`
+  const row = await DB.prepare(\`
     INSERT INTO api_rate_limits (rate_key, window_started_at, request_count, updated_at)
     VALUES (?, ?, 1, ?)
     ON CONFLICT(rate_key) DO UPDATE SET
@@ -37,14 +47,14 @@ async function consumeWriteLimit(DB, adminId) {
       END,
       updated_at = excluded.updated_at
     RETURNING request_count
-  `).bind("admin-write:" + adminId, now, now, cutoff, cutoff).first();
+  \`).bind("admin-write:" + adminId, now, now, cutoff, cutoff).first();
 
   return Number(row?.request_count || 0) <= 40;
 }
 
 async function readJsonBody(request, maxBytes = 8192) {
   const contentType = request.headers.get("content-type") || "";
-  if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+  if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(contentType)) {
     return { ok: false, status: 415, error: "application_json_required" };
   }
 
@@ -77,13 +87,274 @@ function isSameOriginMutation(request, url) {
   return true;
 }
 
+async function writeAudit(DB, adminId, action, targetId, details, createdAt) {
+  await DB.prepare(
+    "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, ?, 'person', ?, ?, ?)",
+  ).bind(
+    crypto.randomUUID(),
+    adminId,
+    action,
+    targetId,
+    JSON.stringify(details),
+    createdAt,
+  ).run();
+}
+
+async function handlePeopleCollection(request, env, admin, url) {
+  if (request.method === "GET") {
+    const search = (url.searchParams.get("q") || "").trim().slice(0, 80);
+    const includeArchived = url.searchParams.get("includeArchived") === "1";
+    let sql = PERSON_SELECT + (includeArchived ? " WHERE 1 = 1" : " WHERE p.archived_at IS NULL");
+    const params = [];
+    if (search) {
+      sql += " AND instr(lower(p.display_name || ' ' || p.notes), lower(?)) > 0";
+      params.push(search);
+    }
+    sql += " ORDER BY p.updated_at DESC LIMIT 100";
+
+    try {
+      const result = await env.DB.prepare(sql).bind(...params).all();
+      return json({ ok: true, people: result.results || [], limit: 100 });
+    } catch {
+      return json({ ok: false, error: "database_unavailable" }, 503);
+    }
+  }
+
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+
+  const displayName = typeof body.value.displayName === "string"
+    ? body.value.displayName.trim()
+    : "";
+  const notes = typeof body.value.notes === "string" ? body.value.notes.trim() : "";
+
+  if (!displayName || displayName.length > 80) {
+    return json({ ok: false, error: "display_name_must_be_1_to_80_characters" }, 400);
+  }
+  if (notes.length > 1500) {
+    return json({ ok: false, error: "notes_too_long" }, 400);
+  }
+
+  try {
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO people (id, display_name, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(id, displayName, notes, now, now),
+      env.DB.prepare(
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'person.create', 'person', ?, ?, ?)",
+      ).bind(crypto.randomUUID(), admin.id, id, JSON.stringify({ displayNameLength: displayName.length }), now),
+    ]);
+
+    return json({
+      ok: true,
+      person: {
+        id,
+        displayName,
+        notes,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        profileCount: 0,
+        evidenceCount: 0,
+        unreviewedEvidenceCount: 0,
+        latestEvidenceAt: null,
+      },
+    }, 201);
+  } catch {
+    return json({ ok: false, error: "database_write_failed" }, 503);
+  }
+}
+
+async function handlePerson(request, env, admin, url, personId) {
+  if (request.method === "GET") {
+    try {
+      const person = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
+        .bind(personId).first();
+      if (!person) return notFound();
+
+      const [profilesResult, evidenceResult] = await Promise.all([
+        env.DB.prepare(
+          "SELECT id, title, current_revision_id AS currentRevisionId, created_at AS createdAt, updated_at AS updatedAt FROM persona_profiles WHERE person_id = ? AND archived_at IS NULL ORDER BY updated_at DESC",
+        ).bind(personId).all(),
+        env.DB.prepare(
+          "SELECT verification_state AS verificationState, COUNT(*) AS itemCount FROM evidence_items WHERE person_id = ? AND deleted_at IS NULL GROUP BY verification_state",
+        ).bind(personId).all(),
+      ]);
+
+      const evidenceSummary = {
+        total: 0,
+        unreviewed: 0,
+        verified: 0,
+        corrected: 0,
+        rejected: 0,
+      };
+      for (const row of evidenceResult.results || []) {
+        const count = Number(row.itemCount) || 0;
+        evidenceSummary.total += count;
+        if (Object.prototype.hasOwnProperty.call(evidenceSummary, row.verificationState)) {
+          evidenceSummary[row.verificationState] = count;
+        }
+      }
+
+      return json({
+        ok: true,
+        person,
+        profiles: profilesResult.results || [],
+        evidenceSummary,
+      });
+    } catch {
+      return json({ ok: false, error: "database_unavailable" }, 503);
+    }
+  }
+
+  if (request.method !== "PATCH") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, PATCH" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+  const keys = Object.keys(body.value);
+  if (!keys.length || keys.some((key) => key !== "displayName" && key !== "notes")) {
+    return json({ ok: false, error: "only_displayName_and_notes_can_be_updated" }, 400);
+  }
+
+  let displayName;
+  if (Object.prototype.hasOwnProperty.call(body.value, "displayName")) {
+    if (typeof body.value.displayName !== "string") {
+      return json({ ok: false, error: "display_name_must_be_a_string" }, 400);
+    }
+    displayName = body.value.displayName.trim();
+    if (!displayName || displayName.length > 80) {
+      return json({ ok: false, error: "display_name_must_be_1_to_80_characters" }, 400);
+    }
+  }
+
+  let notes;
+  if (Object.prototype.hasOwnProperty.call(body.value, "notes")) {
+    if (typeof body.value.notes !== "string") {
+      return json({ ok: false, error: "notes_must_be_a_string" }, 400);
+    }
+    notes = body.value.notes.trim();
+    if (notes.length > 1500) {
+      return json({ ok: false, error: "notes_too_long" }, 400);
+    }
+  }
+
+  try {
+    const existing = await env.DB.prepare(
+      PERSON_SELECT + " WHERE p.id = ? AND p.archived_at IS NULL LIMIT 1",
+    ).bind(personId).first();
+    if (!existing) return notFound();
+
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const nextName = displayName === undefined ? existing.displayName : displayName;
+    const nextNotes = notes === undefined ? existing.notes : notes;
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE people SET display_name = ?, notes = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+      ).bind(nextName, nextNotes, now, personId),
+      env.DB.prepare(
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'person.update', 'person', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(),
+        admin.id,
+        personId,
+        JSON.stringify({
+          changedFields: keys,
+          displayNameLength: displayName === undefined ? undefined : displayName.length,
+          notesLength: notes === undefined ? undefined : notes.length,
+        }),
+        now,
+      ),
+    ]);
+
+    const updated = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
+      .bind(personId).first();
+    return json({ ok: true, person: updated });
+  } catch {
+    return json({ ok: false, error: "database_write_failed" }, 503);
+  }
+}
+
+async function handlePersonArchive(request, env, admin, url, personId, action) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  try {
+    const existing = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
+      .bind(personId).first();
+    if (!existing) return notFound();
+
+    const restoring = action === "restore";
+    if (restoring && !existing.archivedAt) {
+      return json({ ok: false, error: "person_is_not_archived" }, 409);
+    }
+    if (!restoring && existing.archivedAt) {
+      return json({ ok: false, error: "person_is_already_archived" }, 409);
+    }
+
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const now = new Date().toISOString();
+    const update = restoring
+      ? env.DB.prepare(
+        "UPDATE people SET archived_at = NULL, updated_at = ? WHERE id = ? AND archived_at IS NOT NULL",
+      ).bind(now, personId)
+      : env.DB.prepare(
+        "UPDATE people SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+      ).bind(now, now, personId);
+    const audit = env.DB.prepare(
+      "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, ?, 'person', ?, ?, ?)",
+    ).bind(
+      crypto.randomUUID(),
+      admin.id,
+      restoring ? "person.restore" : "person.archive",
+      personId,
+      JSON.stringify({ archived: !restoring }),
+      now,
+    );
+    await env.DB.batch([update, audit]);
+
+    const person = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
+      .bind(personId).first();
+    return json({ ok: true, person });
+  } catch {
+    return json({ ok: false, error: "database_write_failed" }, 503);
+  }
+}
+
 async function handleAdmin(request, env, ctx, url) {
   // Cloudflare Access authentication and an application-level exact email
   // allowlist are both required. No management route is available by default.
   const auth = await authenticateAdmin(ctx, env);
   if (!auth.ok) {
-    const status = auth.status === 503 ? 503 : auth.status;
-    return json({ ok: false, error: auth.error }, status);
+    return json({ ok: false, error: auth.error }, auth.status);
   }
   const admin = auth.admin;
   const path = url.pathname;
@@ -91,61 +362,18 @@ async function handleAdmin(request, env, ctx, url) {
   if (path === "/api/admin/me" && request.method === "GET") {
     return json({ ok: true, admin });
   }
-
-  if (path === "/api/admin/people" && request.method === "GET") {
-    try {
-      const result = await env.DB.prepare(
-        "SELECT id, display_name, notes, created_at, updated_at FROM people WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT 100",
-      ).all();
-      return json({ ok: true, people: result.results || [] });
-    } catch {
-      return json({ ok: false, error: "database_unavailable" }, 503);
-    }
+  if (path === "/api/admin/people") {
+    return handlePeopleCollection(request, env, admin, url);
   }
 
-  if (path === "/api/admin/people" && request.method === "POST") {
-    if (!isSameOriginMutation(request, url)) {
-      return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
-    }
+  const archiveMatch = path.match(/^\\/api\\/admin\\/people\\/([^/]+)\\/(archive|restore)$/);
+  if (archiveMatch) {
+    return handlePersonArchive(request, env, admin, url, archiveMatch[1], archiveMatch[2]);
+  }
 
-    const body = await readJsonBody(request);
-    if (!body.ok) return json({ ok: false, error: body.error }, body.status);
-
-    const displayName = typeof body.value.displayName === "string"
-      ? body.value.displayName.trim()
-      : "";
-    const notes = typeof body.value.notes === "string" ? body.value.notes.trim() : "";
-
-    if (!displayName || displayName.length > 80) {
-      return json({ ok: false, error: "display_name_must_be_1_to_80_characters" }, 400);
-    }
-    if (notes.length > 1500) {
-      return json({ ok: false, error: "notes_too_long" }, 400);
-    }
-
-    try {
-      if (!await consumeWriteLimit(env.DB, admin.id)) {
-        return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
-      }
-
-      const id = crypto.randomUUID();
-      const now = new Date().toISOString();
-      await env.DB.batch([
-        env.DB.prepare(
-          "INSERT INTO people (id, display_name, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-        ).bind(id, displayName, notes, now, now),
-        env.DB.prepare(
-          "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'person.create', 'person', ?, ?, ?)",
-        ).bind(crypto.randomUUID(), admin.id, id, JSON.stringify({ displayNameLength: displayName.length }), now),
-      ]);
-
-      return json({
-        ok: true,
-        person: { id, displayName, notes, createdAt: now, updatedAt: now },
-      }, 201);
-    } catch {
-      return json({ ok: false, error: "database_write_failed" }, 503);
-    }
+  const personMatch = path.match(/^\\/api\\/admin\\/people\\/([^/]+)$/);
+  if (personMatch) {
+    return handlePerson(request, env, admin, url, personMatch[1]);
   }
 
   return notFound();
@@ -174,8 +402,8 @@ export default {
     }
 
     if (url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/")) {
-      if (request.method !== "GET" && request.method !== "POST") {
-        return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
+      if (!["GET", "POST", "PATCH"].includes(request.method)) {
+        return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST, PATCH" });
       }
       return handleAdmin(request, env, ctx, url);
     }
