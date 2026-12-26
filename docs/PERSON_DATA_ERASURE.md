@@ -143,8 +143,9 @@
 
 ## 3.3 AI 服务商与 ATiLink 本地副本（项目不能直接代删）
 
-- 问卷生成人格时，`public/engine.js` 组织的答卷消息会经浏览器直连模式，或经 `server.mjs` 的 `POST /api/chat` 代理，发送给参与者配置的 AI 服务商。AI 服务商会接收到生成所需的答卷内容和提示词。
-- 当前 `server.mjs` 的代理日志只记录 API 路径、HTTP 状态和耗时，不打印请求正文；但这不代表上游服务商不保存请求。服务商的数据留存、训练使用和删除流程依其自身政策及用户账户控制，项目无法仅凭删除本地 D1 来删除上游副本。
+- **未来分享链接流程的目标架构：** 答题者只填写问卷，不负责配置或选择 AI 服务商、Base URL、模型或 API Key。问卷提交后，项目后台使用管理员配置并启用的服务商；分享者只能在管理员批准的范围内，为人物/分享任务选择策略或模型覆盖，未选择时继承管理员默认策略。后台根据 OCR、聊天分析、证据汇总、人格生成和结果复核等岗位自动选择模型。密钥只存在服务端。详见 `docs/AI_PROVIDER_AND_ROLE_ROUTING.md`。
+- **当前代码必须与目标架构区分：** `public/app.js` / `server.mjs` 的独立 SOULPRINT 使用模式仍允许单机使用者自行配置 AI 服务商；当前 Cloudflare Worker 尚无公开分享/问卷提交/人格生成路由。这条独立模式不是未来分享链接的正式数据流。
+- 未来分享流程中，被项目后台实际选中的 AI 服务商会接收完成对应任务所需的答卷/资料和提示词。项目应在提交前明确说明；供应商的数据留存、训练使用和删除流程依其政策，项目不能仅凭删除本地 D1 来删除供应商侧副本。
 - ATiLink 嵌入模式的 `/api/toolbox/persona/chat`、`/api/toolbox/voice/save` 和 `/api/toolbox/voice/opendir` 由 ATiLink 外部服务提供，不属于本仓库的 `server.mjs` 或当前 Cloudflare Worker 路由。README 记载声音 ZIP 会保存到 ATiLink 安装目录的 `state/voice_packs`，并在 `state/usage.jsonl` 记录用量。由于 ATiLink 服务端实现不在本仓库，本项目尚不能验证其实际保存字段或提供自动清理。
 - 通过浏览器下载、ATiLink 保存或交给第三方声音克隆/AI 服务的文件和副本，必须在清理说明中列为外部副本；不能谎称 Worker 已经删除。
 
