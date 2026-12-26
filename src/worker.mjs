@@ -691,15 +691,31 @@ async function handlePersonImports(request, env, admin, url, personId) {
         "SELECT j.id, j.status, j.attempts, j.max_attempts AS maxAttempts,",
         "j.error_code AS errorCode, j.created_at AS createdAt,",
         "j.updated_at AS updatedAt, COUNT(f.id) AS fileCount,",
-        "SUM(CASE WHEN f.upload_status = 'pending_upload' THEN 1 ELSE 0 END) AS pendingUploadCount,",
+        "SUM(CASE WHEN f.upload_status IN ('pending_upload','failed') THEN 1 ELSE 0 END) AS pendingUploadCount,",
         "COALESCE(SUM(f.size_bytes), 0) AS totalBytes",
         "FROM ingestion_jobs j",
         "LEFT JOIN ingestion_file_manifest f ON f.job_id = j.id AND f.deleted_at IS NULL",
         "WHERE j.person_id = ? AND j.job_type = 'import'",
         "GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT ?",
       ].join(" ");
-      const result = await env.DB.prepare(sql).bind(personId, limit).all();
-      return json({ ok: true, jobs: result.results || [], limit });
+      const [result, filesResult] = await Promise.all([
+        env.DB.prepare(sql).bind(personId, limit).all(),
+        env.DB.prepare([
+          "SELECT f.id, f.job_id AS jobId, f.source_kind AS sourceKind,",
+          "f.original_filename AS originalFilename, f.content_type AS contentType,",
+          "f.size_bytes AS sizeBytes, f.sha256, f.upload_status AS uploadStatus,",
+          "f.created_at AS createdAt, f.uploaded_at AS uploadedAt",
+          "FROM ingestion_file_manifest f",
+          "WHERE f.person_id = ? AND f.deleted_at IS NULL",
+          "ORDER BY f.created_at DESC, f.id DESC LIMIT ?",
+        ].join(" ")).bind(personId, limit * 10).all(),
+      ]);
+      return json({
+        ok: true,
+        jobs: result.results || [],
+        files: filesResult.results || [],
+        limit,
+      });
     }
 
     if (!isSameOriginMutation(request, url)) {
