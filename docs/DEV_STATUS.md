@@ -1,13 +1,13 @@
 # 开发环境状态
 
-更新时间：2026-12-26
+更新时间：2026-12-27
 
 ## GitHub
 
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit dd338f435bb32259cc54765c2119c72cab2ef62e，72 项测试全部通过，失败 0，独立 HTML 构建通过。
+- 最新完整 CI：commit f51df474ae977ae40cf6c411ed1994d2b5d7b901，GitHub Actions run 52001394730 成功；npm test 与独立 HTML 构建均通过。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -19,7 +19,7 @@
 - Worker：persona-mirror-dev-api。
 - 当前生效 Worker Version ID：cb349883-dacc-4446-afef-8a17e6ba3b3e（Version Number 15）。
 - 当前 Deployment ID：caa872fc-f37f-4850-8b4c-ab54ac3b2565，流量比例 100%。
-- 当前模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs、admin/assets.mjs、ingestion/manifest.mjs。
+- 当前部署模块：worker.mjs、auth/cloudflare-access.mjs、storage/provider.mjs、storage/s3-presign.mjs、storage/object-operations.mjs、admin/assets.mjs、ingestion/manifest.mjs。分支最新管理端代码已加入导入 UI；是否部署以本文件后续部署记录为准。
 - 上传时使用 keep_bindings 保留 D1 与 secret_text；部署后核对 DB 仍绑定原开发 D1，8 个 Secret 名称均保留（2 个管理员、6 个 Tigris）。只核对 Secret 名称，不读取或回显密钥值。
 - 兼容日期 2026-12-26、standard usage model，以及现有 Logs/Traces（10% sampling、query string redaction）保持不变。
 - workers.dev 与 Preview 子域名均关闭；当前没有 Custom Domain、Worker Route 或 DNS 入口，没有公开访问地址。
@@ -56,9 +56,12 @@
 - UI 保存后刷新人物列表、待核验计数、证据列表和详情；同一时刻的不同 ISO 时间写法不会生成虚假 revision。
 - UI 通过 DOM textContent 写入数据，不使用档案/证据数据构造 innerHTML；快速连续搜索的旧请求不会覆盖新结果。
 - 证据搜索框的 Enter 不会触发人物编辑表单提交。
-- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId；POST /api/admin/people/:personId/evidence/:evidenceId/revisions；GET/POST /api/admin/people/:personId/imports；POST /api/admin/people/:personId/imports/:fileId/upload。
+- 人物详情新增资料导入面板：按聊天文本、聊天图片、音频、问卷 JSON、其他文件分类；前端检查 MIME/扩展名、1–10 个文件、单文件 50 MiB 与单任务 100 MiB 上限。
+- 浏览器逐文件计算 SHA-256，再登记 manifest；之后通过同源 XHR 上传，并显示单文件进度。文件名等数据均通过 DOM textContent 写入，不使用 innerHTML。
+- 导入记录展示任务与文件状态；刷新后重新选择相同文件，会按 SHA-256 找回原文件记录，已上传文件跳过，pending_upload/failed 文件复用原 fileId 重试。
+- 管理 API：GET /api/admin/me；GET/POST /api/admin/people；GET/PATCH /api/admin/people/:id；POST /api/admin/people/:id/archive；POST /api/admin/people/:id/restore；GET /api/admin/people/:id/evidence；GET /api/admin/people/:personId/evidence/:evidenceId；POST /api/admin/people/:personId/evidence/:evidenceId/revisions；GET/POST /api/admin/people/:personId/imports（GET 同时返回最近任务及文件级 manifest 状态）；POST /api/admin/people/:personId/imports/:fileId/upload。
 - 档案归档为软归档，不删除关联证据或人格历史；档案编辑只允许修改名称和备注。
-- 最新 CI 为 72 项测试全部通过、0 失败；新增 Tigris 虚拟主机式签名、SHA-256 签名校验、PUT/HEAD/DELETE 及模拟流式上传验证、管理上传接口、上传重复请求、大小/MIME/跨源保护、异常清理和独立 HTML 构建。
+- 最新 CI（run 52001394730）通过；覆盖导入界面脚本解析、SHA-256/逐文件进度/恢复流程静态检查、文件 manifest GET 与独立 HTML 构建。
 
 ## 真实 D1 验证边界
 
@@ -75,14 +78,16 @@
 
 - 已新增并应用 D1 migration 0003：扩展 ingestion_jobs 幂等指纹、最大尝试次数、可执行时间、运行租约/错误/取消时间字段；新增 ingestion_file_manifest 与 ingestion_job_events。
 - 清单元数据与任务事件保留审计；文件清单身份字段不可原地修改，事件表禁止 UPDATE/DELETE，文件记录采用软删除。
-- 管理 API：POST /api/admin/people/:personId/imports 创建导入登记；GET 同路径列出该人物最近导入任务。
+- 管理 API：POST /api/admin/people/:personId/imports 创建导入登记；GET 同路径返回该人物最近导入任务及文件级 manifest（fileId、SHA-256、MIME、大小、上传状态），不返回对象存储密钥或 objectKey。
 - 每个任务最多 10 个文件；单文件上限 50 MiB；单任务合计上限 100 MiB；MIME 类型按来源类型白名单校验；文件名拒绝路径分隔符和控制字符。
 - 要求小写 SHA-256；同一请求内重复 hash 拒绝；同一人物已有活动 hash 返回 409；按人物 + 任务类型 + idempotencyKey 保证重复提交不重复建任务，并比较 request_sha256 防止同一 key 被用于不同清单。
 - 新任务、文件清单、created 事件与审计日志在单个 D1 batch 中创建；新登记状态为 queued / pending_upload。API 明确返回 uploadEnabled=false。
 - 导入清单 API 使用现有 Cloudflare Access、Owner 邮箱白名单、Origin 校验、8 KB JSON 限制和每管理员每小时 40 次写入限制。
+- 前端资料导入 UI 已提交：按来源类型选择文件，前端 SHA-256，创建 manifest，同源逐文件 XHR 上传与进度显示；刷新后依 SHA-256 匹配文件 manifest，继续 pending_upload/failed 文件，跳过 uploaded 文件。
+- 文件级 manifest GET 已补齐，任务列表按最近 25 个任务返回，文件记录最多 250 条，failed 也计入待上传统计。
 - CI：commit 44c7adec4be36be3884fc69b446905e6f63a693e，66/66 通过；独立 HTML 构建通过。
 - 真实 D1 已应用 0003 并核对 checksum、列、表、索引与触发器；导入相关业务表均为 0 行。清单创建与上传登记相关 SQL 使用 EXPLAIN 成功解析，全部 changed_db=false、rows_written=0；本轮再验证了 11 条上传流程 SELECT/UPDATE/INSERT SQL，全部 changed_db=false、rows_written=0。
-- 已实现并部署 POST /api/admin/people/:personId/imports/:fileId/upload：受 Access/Owner-only 与严格 Origin 保护；Worker 流式转发请求体，不向浏览器暴露存储凭据或签名 URL；Content-Length 与清单大小必须一致，Content-Type 必须匹配。\n- PUT 签名包括 content-type、x-amz-checksum-sha256 与 x-amz-meta-sha256；Tigris 验证实际接收字节的 SHA-256；之后使用短时签名 HEAD 核验 Content-Length、Content-Type、SHA-256 元数据（若返回 checksum header 也要求一致）。\n- 成功后在 D1 batch 中把 manifest 标记 uploaded、建立 storage_objects 元数据、写 upload_completed 事件与审计记录；失败会标记 failed、写失败事件，允许重试。并发重试会重新读取 manifest 状态，避免后到请求删除已由先到请求确认的对象。\n- Tigris 使用虚拟主机式寻址 bucket.t3.storage.dev；PUT/HEAD/DELETE 签名有效期分别受限为最多 5 分钟或 2 分钟。对象体在 Worker 与 Tigris 之间以流方式转发；未在 Worker 内缓冲整份文件。\n- 单元测试使用模拟 S3 端点覆盖 PUT/HEAD/DELETE、校验失败和清理；CI 72/72 通过。\n- 尚未在真实 Tigris 上完成实际 PUT/HEAD/DELETE 网络验证；也没有真实文件、人物素材或测试对象上传。由于 workers.dev、Preview 和公开 Route 仍关闭，没有进行浏览器端到端上传。\n- 当前仍未实现后台任务消费/租约续期/重试调度、文本解析、OCR、文件删除/保留管理 API。不能把 queued 或 pending_upload 误报为已上传。
+- 已实现并部署 POST /api/admin/people/:personId/imports/:fileId/upload：受 Access/Owner-only 与严格 Origin 保护；Worker 流式转发请求体，不向浏览器暴露存储凭据或签名 URL；Content-Length 与清单大小必须一致，Content-Type 必须匹配。\n- PUT 签名包括 content-type、x-amz-checksum-sha256 与 x-amz-meta-sha256；Tigris 验证实际接收字节的 SHA-256；之后使用短时签名 HEAD 核验 Content-Length、Content-Type、SHA-256 元数据（若返回 checksum header 也要求一致）。\n- 成功后在 D1 batch 中把 manifest 标记 uploaded、建立 storage_objects 元数据、写 upload_completed 事件与审计记录；失败会标记 failed、写失败事件，允许重试。并发重试会重新读取 manifest 状态，避免后到请求删除已由先到请求确认的对象。\n- Tigris 使用虚拟主机式寻址 bucket.t3.storage.dev；PUT/HEAD/DELETE 签名有效期分别受限为最多 5 分钟或 2 分钟。对象体在 Worker 与 Tigris 之间以流方式转发；未在 Worker 内缓冲整份文件。\n- 单元测试使用模拟 S3 端点覆盖 PUT/HEAD/DELETE、校验失败和清理；CI 72/72 通过。\n- 尚未在真实 Tigris 上完成实际 PUT/HEAD/DELETE 网络验证；也没有真实文件、人物素材或测试对象上传。由于 workers.dev、Preview 和公开 Route 仍关闭，没有进行浏览器端到端上传；XHR 对 Content-Length 的实际浏览器行为也尚未通过受保护入口验收。\n- 当前仍未实现后台任务消费/租约续期/重试调度、文本解析、OCR、文件删除/保留管理 API。不能把 queued 或 pending_upload 误报为已上传。
 
 ## AI 岗位调度
 
