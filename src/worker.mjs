@@ -2,6 +2,8 @@ import { authenticateAdmin } from "./auth/cloudflare-access.mjs";
 import { getStorageStatus } from "./storage/provider.mjs";
 import { ADMIN_HTML, ADMIN_CSS, ADMIN_JS } from "./admin/assets.mjs";
 import { createImportObjectKey, validateImportManifestRequest } from "./ingestion/manifest.mjs";
+import { getStorageConfiguration } from "./storage/provider.mjs";
+import { uploadAndVerifyObject, deleteStoredObject } from "./storage/object-operations.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -841,6 +843,198 @@ async function handlePersonImports(request, env, admin, url, personId) {
   }
 }
 
+
+async function recordImportUploadFailure(DB, adminId, personId, fileId, jobId, failure, now) {
+  try {
+    await DB.batch([
+      DB.prepare(
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at) VALUES (?, ?, 'upload_failed', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(), jobId,
+        JSON.stringify({
+          fileId,
+          stage: failure.stage || "unknown",
+          error: failure.error || "upload_failed",
+          upstreamStatus: Number.isInteger(failure.status) ? failure.status : null,
+        }),
+        adminId, now,
+      ),
+      DB.prepare(
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'import.file.upload_failed', 'ingestion_file', ?, ?, ?)",
+      ).bind(
+        crypto.randomUUID(), adminId, fileId,
+        JSON.stringify({
+          personId,
+          jobId,
+          stage: failure.stage || "unknown",
+          error: failure.error || "upload_failed",
+        }),
+        now,
+      ),
+    ]);
+  } catch {
+    // Do not leak storage response bodies or credentials while reporting failure.
+  }
+}
+
+async function handlePersonImportUpload(request, env, admin, url, personId, fileId) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+  if (!request.body) {
+    return json({ ok: false, error: "upload_body_required" }, 400);
+  }
+
+  const declaredSize = Number(request.headers.get("content-length"));
+  if (!Number.isSafeInteger(declaredSize) || declaredSize < 1) {
+    return json({ ok: false, error: "content_length_required" }, 411);
+  }
+
+  const configuredStorage = getStorageConfiguration(env);
+  if (!configuredStorage.configured) {
+    return json({ ok: false, error: "object_storage_not_configured" }, 503);
+  }
+
+  try {
+    const file = await env.DB.prepare([
+      "SELECT f.id, f.person_id AS personId, f.job_id AS jobId,",
+      "f.original_filename AS originalFilename, f.content_type AS contentType,",
+      "f.size_bytes AS sizeBytes, f.sha256, f.object_key AS objectKey,",
+      "f.upload_status AS uploadStatus",
+      "FROM ingestion_file_manifest f",
+      "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
+      "JOIN ingestion_jobs j ON j.id = f.job_id AND j.status NOT IN ('cancelled')",
+      "WHERE f.id = ? AND f.person_id = ? AND f.deleted_at IS NULL LIMIT 1",
+    ].join(" ").bind(fileId, personId).first();
+
+    if (!file) return notFound();
+
+    if (file.uploadStatus === "uploaded") {
+      try { await request.body.cancel(); } catch {}
+      return json({ ok: true, alreadyUploaded: true, file: {
+        id: file.id, sizeBytes: file.sizeBytes, contentType: file.contentType,
+        sha256: file.sha256, uploadStatus: "uploaded",
+      }});
+    }
+
+    if (!["pending_upload", "failed"].includes(file.uploadStatus)) {
+      return json({ ok: false, error: "file_not_uploadable" }, 409);
+    }
+    if (declaredSize !== Number(file.sizeBytes) || declaredSize > 50 * 1024 * 1024) {
+      return json({ ok: false, error: "upload_size_mismatch" }, 413);
+    }
+    const requestType = (request.headers.get("content-type") || "")
+      .trim().toLowerCase().split(";")[0].trim();
+    if (requestType !== file.contentType) {
+      return json({ ok: false, error: "upload_content_type_mismatch" }, 415);
+    }
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const startedAt = new Date().toISOString();
+    const result = await uploadAndVerifyObject({
+      env,
+      objectKey: file.objectKey,
+      body: request.body,
+      sizeBytes: Number(file.sizeBytes),
+      contentType: file.contentType,
+      sha256: file.sha256,
+    });
+
+    if (!result.ok) {
+      await recordImportUploadFailure(
+        env.DB, admin.id, personId, fileId, file.jobId, result, startedAt,
+      );
+      const status = result.error === "storage_checksum_or_request_rejected" ? 422 : 502;
+      return json({
+        ok: false,
+        error: result.error,
+        stage: result.stage,
+      }, status);
+    }
+
+    const now = result.verifiedAt;
+    const storageObjectId = crypto.randomUUID();
+    const statements = [
+      env.DB.prepare([
+        "UPDATE ingestion_file_manifest",
+        "SET upload_status = 'uploaded', storage_object_id = ?, uploaded_at = ?",
+        "WHERE id = ? AND person_id = ? AND upload_status IN ('pending_upload','failed')",
+        "AND deleted_at IS NULL",
+        "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ? AND p.archived_at IS NULL)",
+        "AND EXISTS (SELECT 1 FROM ingestion_jobs j WHERE j.id = ? AND j.status != 'cancelled')",
+      ].join(" ")).bind(
+        storageObjectId, now, fileId, personId, personId, file.jobId,
+      ),
+      env.DB.prepare([
+        "INSERT INTO storage_objects (",
+        "id, person_id, provider, bucket_name, object_key, original_filename,",
+        "content_type, size_bytes, sha256, encryption_mode, created_by, created_at",
+        ") SELECT ?, f.person_id, ?, ?, f.object_key, f.original_filename,",
+        "f.content_type, f.size_bytes, f.sha256, 'server', ?, ?",
+        "FROM ingestion_file_manifest f",
+        "WHERE f.id = ? AND f.storage_object_id = ? AND f.upload_status = 'uploaded'",
+        "AND f.deleted_at IS NULL",
+      ].join(" ")).bind(
+        storageObjectId, configuredStorage.provider, configuredStorage.bucket,
+        admin.id, now, fileId, storageObjectId,
+      ),
+      env.DB.prepare([
+        "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at)",
+        "SELECT ?, ?, 'upload_completed', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND storage_object_id = ? AND upload_status = 'uploaded')",
+      ].join(" ")).bind(
+        crypto.randomUUID(), file.jobId,
+        JSON.stringify({
+          fileId, storageObjectId, sizeBytes: result.sizeBytes,
+          sha256: file.sha256, verified: true,
+        }),
+        admin.id, now, fileId, storageObjectId,
+      ),
+      env.DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, ?, 'import.file.upload', 'ingestion_file', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND storage_object_id = ? AND upload_status = 'uploaded')",
+      ].join(" ")).bind(
+        crypto.randomUUID(), admin.id, fileId,
+        JSON.stringify({
+          personId, jobId: file.jobId, storageObjectId,
+          sizeBytes: result.sizeBytes, sha256: file.sha256,
+        }),
+        now, fileId, storageObjectId,
+      ),
+    ];
+
+    const batch = await env.DB.batch(statements);
+    if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+      try {
+        await deleteStoredObject({ env, objectKey: file.objectKey });
+      } catch {}
+      return json({ ok: false, error: "import_file_changed_concurrently" }, 409);
+    }
+
+    return json({
+      ok: true,
+      alreadyUploaded: false,
+      file: {
+        id: file.id,
+        storageObjectId,
+        sizeBytes: result.sizeBytes,
+        contentType: result.contentType,
+        sha256: result.sha256,
+        uploadStatus: "uploaded",
+        verifiedAt: result.verifiedAt,
+      },
+    }, 200);
+  } catch {
+    return json({ ok: false, error: "database_or_storage_unavailable" }, 503);
+  }
+}
+
 async function handlePersonArchive(request, env, admin, url, personId, action) {
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
@@ -960,6 +1154,12 @@ async function handleAdmin(request, env, ctx, url) {
   }
 
   const segments = path.split("/");
+  if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "imports" &&
+      segments[6] && segments[7] === "upload") {
+    return handlePersonImportUpload(request, env, admin, url, segments[4], segments[6]);
+  }
+
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "imports") {
     return handlePersonImports(request, env, admin, url, segments[4]);
