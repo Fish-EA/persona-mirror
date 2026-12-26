@@ -28,7 +28,8 @@ function canonicalQuery(entries) {
   return entries
     .map(([key, value]) => [encodeRfc3986(key), encodeRfc3986(String(value))])
     .sort(([aKey, aValue], [bKey, bValue]) =>
-      aKey.localeCompare(bKey) || aValue.localeCompare(bValue))
+      (aKey < bKey ? -1 : aKey > bKey ? 1 : 0) ||
+      (aValue < bValue ? -1 : aValue > bValue ? 1 : 0))
     .map(([key, value]) => key + "=" + value)
     .join("&");
 }
@@ -120,7 +121,7 @@ export async function createPresignedObjectUrl({
 
   const signedHeaders = Object.keys(headers).sort().join(";");
   const canonicalHeaderString = Object.keys(headers).sort()
-    .map((name) => name + ":" + headers[name].trim() + "\\n")
+    .map((name) => name + ":" + headers[name].trim() + "\n")
     .join("");
   const params = [
     ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
@@ -137,13 +138,13 @@ export async function createPresignedObjectUrl({
     canonicalHeaderString,
     signedHeaders,
     "UNSIGNED-PAYLOAD",
-  ].join("\\n");
+  ].join("\n");
   const stringToSign = [
     "AWS4-HMAC-SHA256",
     amzDate,
     scope,
     toHex(await crypto.subtle.digest("SHA-256", encoder.encode(canonicalRequest))),
-  ].join("\\n");
+  ].join("\n");
   const key = await signingKey(config.secretAccessKey, shortDate, config.region);
   const signature = toHex(await hmac(key, stringToSign));
 
