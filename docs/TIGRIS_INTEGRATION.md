@@ -31,7 +31,8 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 ## 当前实际状态
 
 - 用户已确认 Tigris 账户、私有 Bucket 和访问凭据准备完成。
-- Cloudflare Worker Secret 列表已确认存在：STORAGE_PROVIDER、STORAGE_BUCKET、STORAGE_ENDPOINT、STORAGE_REGION、STORAGE_ACCESS_KEY_ID、STORAGE_SECRET_ACCESS_KEY。
+- Cloudflare Worker Secret 列表已确认存在：STORAGE_PROVIDER、STORAGE_BUCKET、STORAGE_ENDPOINT、STORAGE_REGION、STORAGE_ACCESS_KEY_ID、STORAGE_SECRET_ACCESS_KEY，以及管理员配置 ADMIN_OWNER_EMAIL、ADMIN_EMAIL_ALLOWLIST。
+- 管理员 Owner 与邮箱白名单均限制为用户指定的唯一邮箱；不在仓库文档中记录具体地址。
 - Secret 值不可读取；没有将任何凭据写入 Git、D1 或对话。
 - 目前只完成配置存在性检查；尚未执行真实 Tigris API 请求、测试对象上传或下载。不能据此宣称存储已端到端可用。
 - src/storage/provider.mjs：验证 S3-compatible / Tigris 环境配置。
