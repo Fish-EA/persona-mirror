@@ -22,17 +22,21 @@
 - Worker 的 workers.dev 和 Preview 子域名仍关闭；没有 DNS 或域名路由，没有开放公网入口。
 - 最近一次 Secret 更新已生成并部署新的 Worker 版本，D1 与 Tigris 绑定保持存在。
 - ADMIN_OWNER_EMAIL 与 ADMIN_EMAIL_ALLOWLIST 已作为 Worker Secrets 配置；两者仅包含用户指定的唯一 Owner 邮箱，密钥值不写入仓库文档。
-- Cloudflare Access 应用 / 身份策略尚未激活；workers.dev 和 Preview 入口保持关闭，因此当前尚无可供登录的访问地址，管理 API 不能从公网使用。
+- Cloudflare Zero Trust 组织已存在，登录域为 little-dream-42d6.cloudflareaccess.com。
+- 已核验 Access 应用 Persona Mirror - Development Worker（ID：ff912356-f497-481d-abf5-b37218a48242），直接关联当前 Worker（destination type：worker）。
+- Access 策略 Persona Mirror - Owner Only（ID：bd5907d0-bfa6-4c6f-b027-1be2f7c10083）只允许指定的 Owner 邮箱，登录提供方限制为 Cloudflare Account Members，Access 会话时长 8 小时。
+- Worker 级 Access 保护已在配置层建立；真正的浏览器登录端到端验收尚待有可用访问域名后进行。workers.dev、Preview、自定义域名与 DNS 仍均未启用，因此没有公网入口。
 
 ## 管理员身份验证
 
 - Worker 管理 API 使用 Cloudflare Access 提供的运行时身份（ctx.access.getIdentity()），不信任客户端自行提交的邮箱或未验证 JWT。
 - 应用层要求显式配置 ADMIN_OWNER_EMAIL 和 ADMIN_EMAIL_ALLOWLIST；管理员邮箱必须精确匹配白名单。
 - 仅配置的 Owner 可以在首次登录时建立首个管理员记录；其他邮箱不能自行提升权限。
-- 未配置 Owner 和邮箱白名单时，管理 API 默认关闭；目前邮箱白名单已写入，但必须再由 Cloudflare Access 提供可信身份。
-- 当前实现是身份验证第一层；独立应用密码 / 二次验证尚未实现，因此不代表可以开放正式公网服务。
+- Owner 与邮箱白名单已写入 Worker Secrets；只有 Cloudflare Access 运行时提供可信身份且邮箱精确匹配后，管理员 API 才会放行。
+- 当前实现包含 Cloudflare Access + 应用层邮箱白名单；独立应用密码 / 二次验证尚未实现，因此正式开放前仍需安全验收。
 - 管理写操作具备同源检查、JSON 请求类型/大小校验、每管理员小时写入限额和审计记录。
 - 当前先提供 /api/admin/me 与基础档案列表/创建 API；朋友分享、AI 生成和对象存储操作路由仍未开放。
+- Worker 级 Access 规则会保护此 Worker 后续关联的路由、Custom Domain 和 workers.dev 地址；将来绑定 fishe.qzz.io 时无需为该 Worker 再创建一套重复的 Worker 级保护规则。
 
 ## 对象存储
 
