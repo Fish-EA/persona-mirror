@@ -63,6 +63,22 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 - Soft Delete 与永久 purge：<https://www.tigrisdata.com/docs/buckets/soft-delete/>
 - Snapshots：<https://www.tigrisdata.com/docs/snapshots/>
 
+## 配置项可见性说明（2026-12-27）
+
+用户目前在其 Tigris 控制台中找不到先前提及的设置入口，因此项目不再要求其反复翻找。
+
+按当前官方文档：
+- Soft Delete：现有 Bucket 的入口描述为 Bucket Settings → Data Management；也可通过 Tigris CLI `tigris buckets get <bucket>` 查询当前状态，`tigris buckets set` 修改状态。项目现在只需要只读核对，不能自动开启或关闭。
+- Snapshot：是 Bucket Type（Regular / Snapshot），官方描述在 Bucket Settings → Storage Settings；改变类型可能受现有 lifecycle / TTL 规则约束。
+- Object Lock：不是所有普通 Bucket 都会出现的通用开关。它依赖 Snapshot/对象版本；Tigris 官方文档说明已有 Bucket 通常先启用 snapshots，再通过 CLI/API 调用 `PutObjectLockConfiguration`；Console 的开关主要在创建 Bucket 时出现，且一旦启用不能关闭。**不得为了清理设计而擅自启用 Object Lock。**
+- 如果用户控制台当前版本没有这些入口，不把“找不到”解释为用户操作错误；实际状态继续标记未知。后续应优先通过服务端受限的只读查询验证；不能读取或暴露长期密钥，也不得执行配置变更。
+
+参考：
+- <https://www.tigrisdata.com/docs/buckets/soft-delete/>
+- <https://www.tigrisdata.com/docs/buckets/snapshots-and-forks/>
+- <https://www.tigrisdata.com/docs/buckets/object-lock/>
+- <https://www.tigrisdata.com/docs/buckets/settings/>
+
 ## 不做的事
 
 - 不把 Tigris 长期凭证交给浏览器。
