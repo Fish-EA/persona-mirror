@@ -99,7 +99,7 @@
 - 尚未通过 Access 受保护的浏览器入口做 UI E2E；尤其需验证浏览器 XHR 是否自动提供后端强制要求的 Content-Length，并验证文件上传进度/失败恢复体验。部署并不等于实际文件上传验收。
 - CI：commit 48ff71b8a6fd17805cd6d8407dfe1930ea1e28ea，run 52001653873 成功；npm test 与独立 HTML build 均通过。\n- 尚未连接真实 Tigris 执行 PUT/HEAD/DELETE；不上传个人聊天或人物素材进行测试。
 
-### 阶段 2.8：导入任务租约、领取与失败恢复（已实现并部署；自动内容消费者待接入）
+### 阶段 2.8：导入任务租约、领取与失败恢复（已实现并部署；后续由阶段 2.9 接入自动处理）
 
 - 新增并应用 D1 migration 0004：给 ingestion_jobs 增加 lease_token，并建立 token 唯一索引、running 过期租约扫描索引。0003 不修改。
 - POST /api/admin/imports/claim 在严格同源、Cloudflare Access/Owner-only 保护下领取最早可执行的 import 任务；仅当该人物全部活动 manifest 文件均已 uploaded 才可领取。
@@ -112,7 +112,19 @@
 - CI：commit 313d18ee815678f796f818e0ca42e75ab859d5e9，run 52002982929 成功；覆盖租约辅助函数、claim/heartbeat/complete/fail/retry/recovery 和独立 HTML build。
 - Worker 已部署到 persona-mirror-dev-api：Version 17，Version ID 8b684133-6afd-4777-997d-5d34ce38d777，Deployment ID a898ca86-9004-4693-84d8-d9218ccebd87，流量 100%。原 D1 与 8 个 Secret binding 保持；observability/compatibility date/usage model 未变。
 - 真实 D1 对 claim、过期回收、heartbeat、complete、fail、cancel、manual retry 的 9 条核心 SELECT/UPDATE 语句使用 EXPLAIN 验证成功，均 rows_written=0。migration ledger 已登记 0004；people、ingestion_jobs、ingestion_file_manifest、ingestion_job_events、storage_objects、audit_log 当前均为 0 行。
-- 目前 Cron 只负责租约回收，不自动 claim/消费任务；claim API 现供后续自动消费者接入。TXT/JSON/Markdown 内容解析、证据切分、OCR 与实际 Tigris 网络上传验收仍未完成。
+- 阶段 2.8 的原始实现只负责租约回收；自动内容处理在阶段 2.9 接入。TXT/Markdown/JSON 与证据切分已由阶段 2.9 完成；OCR、音频转写和真实 Tigris 网络验收仍未完成。
+
+### 阶段 2.9：文本提取与证据入库（已实现并部署；真实存储验收待完成）
+
+- 新增 src/ingestion/extract.mjs：支持 TXT、Markdown、常见聊天导出 JSON（messages 数组与 mapping 对象）及问卷 JSON；识别明确提供的 speaker/role 和时间戳，不把任意 JSON 元数据当成聊天证据。
+- 文本按段落切成最多 4,000 字符的 excerpt，附近 context 最多 6,000 字符；TXT/Markdown 保留规范化原文的行号/字符范围；JSON 保留记录索引，不伪造原始偏移。
+- 新增 src/ingestion/processor.mjs：对 Tigris 对象执行签名 GET，解析前重新验证字节数、SHA-256、Content-Type 和 UTF-8；使用确定性证据 ID 支持安全重试。
+- 证据、初始 revision 1、任务完成状态、任务事件与操作审计日志在同一个 D1 batch 内提交，并以当前 leaseToken 与有效期限制所有写入；失败按原有指数退避规则重新排队或进入 failed。
+- 首版限制：文本单文件 2 MiB、单任务 8 MiB、最多 150 条证据；上传 UI 明确提示这一点。截图/音频/PDF/ZIP 等暂不进行 OCR、转写或解析；混合任务含不支持文件时整体失败，不会写入部分证据。
+- scheduled() 每 5 分钟先恢复过期租约，再最多处理 1 个已上传任务；复用 D1 ingestion_jobs，不创建 Cloudflare Queues 等额外队列资源。
+- CI：commit 81f18e3f3aba9c07a79f67fec1de0885d4520dff，run 52005919519 成功；全部测试和独立 HTML 构建通过。
+- 真实 D1 上 8 条新增 SQL EXPLAIN 成功，均 rows_written=0 / changed_db=false；所有业务表仍 0 行。真实 Tigris GET 和真实 Cron 处理尚未验收。
+- Worker Version 19：ID d7b5cb6d-3193-4b9e-b42d-62e7db33db4a；Deployment ID 6f0b356b-d9c6-4d8c-ae5b-2df573f91d11，100% 流量。D1/8 个 Secret binding、observability、兼容日期、usage model 保持；workers.dev/Preview 仍关闭。
 
 ## AI 岗位调度
 
