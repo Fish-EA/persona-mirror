@@ -357,6 +357,224 @@ async function handleEvidenceDetail(request, env, personId, evidenceId) {
   }
 }
 
+const EVIDENCE_STATE_TRANSITIONS = {
+  unreviewed: new Set(["verified", "corrected", "rejected"]),
+  verified: new Set(["corrected", "rejected", "unreviewed"]),
+  corrected: new Set(["verified", "rejected", "unreviewed"]),
+  rejected: new Set(["unreviewed", "corrected"]),
+};
+
+function evidenceSnapshot(row, revisionNumber) {
+  return {
+    personId: row.personId,
+    sourceType: row.sourceType,
+    speaker: row.speaker || "",
+    excerpt: row.excerpt || "",
+    contextText: row.contextText || "",
+    occurredAt: row.occurredAt || null,
+    verificationState: row.verificationState,
+    provenance: JSON.parse(row.provenanceJson || "{}"),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    revisionNumber,
+  };
+}
+
+async function handleEvidenceRevision(request, env, admin, url, personId, evidenceId) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+
+  const allowedFields = new Set(["speaker", "excerpt", "contextText", "occurredAt", "verificationState", "changeReason"]);
+  if (Object.keys(body.value).some((key) => !allowedFields.has(key))) {
+    return json({ ok: false, error: "unsupported_evidence_revision_field" }, 400);
+  }
+
+  const changeReason = typeof body.value.changeReason === "string"
+    ? body.value.changeReason.trim()
+    : "";
+  if (changeReason.length < 2 || changeReason.length > 500) {
+    return json({ ok: false, error: "evidence_change_reason_must_be_2_to_500_characters" }, 400);
+  }
+
+  try {
+    const row = await env.DB.prepare([
+      "SELECT e.id, e.person_id AS personId, e.source_type AS sourceType, e.speaker,",
+      "e.excerpt, e.context_text AS contextText, e.occurred_at AS occurredAt,",
+      "e.verification_state AS verificationState,",
+      "e.current_revision_number AS currentRevisionNumber,",
+      "e.provenance_json AS provenanceJson, e.created_at AS createdAt, e.updated_at AS updatedAt",
+      "FROM evidence_items e JOIN people p ON p.id = e.person_id",
+      "WHERE e.person_id = ? AND e.id = ? AND e.deleted_at IS NULL AND p.archived_at IS NULL LIMIT 1",
+    ].join(" ")).bind(personId, evidenceId).first();
+
+    if (!row) return notFound();
+
+    const revisionInfo = await env.DB.prepare(
+      "SELECT COUNT(*) AS revisionCount, MAX(revision_number) AS maxRevisionNumber FROM evidence_revisions WHERE evidence_id = ?",
+    ).bind(evidenceId).first();
+
+    const currentRevision = Number(row.currentRevisionNumber || 1);
+    const revisionCount = Number(revisionInfo?.revisionCount || 0);
+    const maxRevision = revisionInfo?.maxRevisionNumber === null || revisionInfo?.maxRevisionNumber === undefined
+      ? 0
+      : Number(revisionInfo.maxRevisionNumber);
+    const needsBaseline = revisionCount === 0 && currentRevision === 1;
+
+    if (!needsBaseline && (revisionCount !== currentRevision || maxRevision !== currentRevision)) {
+      return json({ ok: false, error: "evidence_revision_history_inconsistent" }, 409);
+    }
+
+    const next = {
+      speaker: row.speaker || "",
+      excerpt: row.excerpt || "",
+      contextText: row.contextText || "",
+      occurredAt: row.occurredAt || null,
+      verificationState: row.verificationState,
+    };
+    const changedFields = [];
+
+    for (const field of ["speaker", "excerpt", "contextText"]) {
+      if (Object.prototype.hasOwnProperty.call(body.value, field)) {
+        if (typeof body.value[field] !== "string") {
+          return json({ ok: false, error: "evidence_" + field + "_must_be_text" }, 400);
+        }
+        const value = body.value[field].trim();
+        const max = field === "excerpt" ? 4000 : (field === "contextText" ? 6000 : 120);
+        if (value.length > max) {
+          return json({ ok: false, error: "evidence_" + field + "_too_long" }, 400);
+        }
+        next[field] = value;
+      }
+    }
+
+    if (!next.excerpt) {
+      return json({ ok: false, error: "evidence_excerpt_required" }, 400);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body.value, "occurredAt")) {
+      const value = body.value.occurredAt;
+      if (value === null || value === "") {
+        next.occurredAt = null;
+      } else if (typeof value === "string" &&
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+          Number.isFinite(Date.parse(value))) {
+        next.occurredAt = new Date(value).toISOString();
+      } else {
+        return json({ ok: false, error: "evidence_occurred_at_must_be_iso8601" }, 400);
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body.value, "verificationState")) {
+      const state = body.value.verificationState;
+      if (!["unreviewed", "verified", "corrected", "rejected"].includes(state)) {
+        return json({ ok: false, error: "invalid_evidence_verification_state" }, 400);
+      }
+      next.verificationState = state;
+    }
+
+    for (const field of ["speaker", "excerpt", "contextText", "occurredAt", "verificationState"]) {
+      if (next[field] !== (field === "occurredAt" ? (row.occurredAt || null) : (field === "speaker" || field === "excerpt" || field === "contextText" ? (row[field] || "") : row[field]))) {
+        changedFields.push(field);
+      }
+    }
+
+    if (!changedFields.length) {
+      return json({ ok: false, error: "no_evidence_changes" }, 400);
+    }
+
+    const contentChanged = changedFields.some((field) =>
+      ["speaker", "excerpt", "contextText", "occurredAt"].includes(field)
+    );
+    if (contentChanged && next.verificationState !== "corrected") {
+      return json({ ok: false, error: "evidence_text_changes_require_corrected_state" }, 400);
+    }
+
+    if (next.verificationState !== row.verificationState &&
+        !EVIDENCE_STATE_TRANSITIONS[row.verificationState]?.has(next.verificationState)) {
+      return json({ ok: false, error: "invalid_evidence_state_transition" }, 409);
+    }
+
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const now = new Date().toISOString();
+    const revisionNumber = currentRevision + 1;
+    const snapshot = {
+      personId,
+      sourceType: row.sourceType,
+      ...next,
+      provenance: JSON.parse(row.provenanceJson || "{}"),
+      createdAt: row.createdAt,
+      updatedAt: now,
+      revisionNumber,
+    };
+    const updated = await env.DB.batch([
+      env.DB.prepare([
+        "UPDATE evidence_items SET speaker = ?, excerpt = ?, context_text = ?, occurred_at = ?,",
+        "verification_state = ?, current_revision_number = ?, updated_at = ?",
+        "WHERE id = ? AND person_id = ? AND deleted_at IS NULL AND current_revision_number = ?",
+        "AND EXISTS (SELECT 1 FROM people WHERE id = ? AND archived_at IS NULL)",
+      ].join(" ")).bind(
+        next.speaker, next.excerpt, next.contextText, next.occurredAt,
+        next.verificationState, revisionNumber, now,
+        evidenceId, personId, currentRevision, personId,
+      ),
+      ...(needsBaseline ? [env.DB.prepare(
+        "INSERT INTO evidence_revisions (id, evidence_id, revision_number, snapshot_json, change_reason, created_by, created_at) SELECT ?, ?, 1, ?, '原始导入快照（系统补录）', NULL, ? WHERE EXISTS (SELECT 1 FROM evidence_items WHERE id = ? AND current_revision_number = ? AND updated_at = ?)",
+      ).bind(
+        crypto.randomUUID(), evidenceId,
+        JSON.stringify(evidenceSnapshot(row, 1)), row.createdAt,
+        evidenceId, revisionNumber, now,
+      )] : []),
+      env.DB.prepare(
+        "INSERT INTO evidence_revisions (id, evidence_id, revision_number, snapshot_json, change_reason, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM evidence_items WHERE id = ? AND current_revision_number = ? AND updated_at = ?)",
+      ).bind(
+        crypto.randomUUID(), evidenceId, revisionNumber, JSON.stringify(snapshot),
+        changeReason, admin.id, now,
+        evidenceId, revisionNumber, now,
+      ),
+      env.DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, ?, ?, 'evidence_item', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM evidence_items WHERE id = ? AND current_revision_number = ? AND updated_at = ?)",
+      ].join(" ")).bind(
+        crypto.randomUUID(), admin.id,
+        contentChanged ? "evidence.correct" : "evidence.review",
+        evidenceId,
+        JSON.stringify({
+          revisionNumber,
+          changedFields,
+          previousState: row.verificationState,
+          nextState: next.verificationState,
+          changeReasonLength: changeReason.length,
+        }),
+        now, evidenceId, revisionNumber, now,
+      ),
+    ]);
+
+    if (Number(updated?.[0]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: "evidence_changed_concurrently" }, 409);
+    }
+
+    return json({
+      ok: true,
+      evidence: { id: evidenceId, revisionNumber, ...next, updatedAt: now },
+      changedFields,
+      baselineCreated: needsBaseline,
+    });
+  } catch {
+    return json({ ok: false, error: "database_write_failed" }, 503);
+  }
+}
+
 async function handlePersonEvidence(request, env, url, personId) {
   if (request.method !== "GET") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET" });
@@ -571,6 +789,12 @@ async function handleAdmin(request, env, ctx, url) {
   if (segments.length === 7 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "evidence" && segments[6]) {
     return handleEvidenceDetail(request, env, segments[4], segments[6]);
+  }
+
+  if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "evidence" &&
+      segments[6] && segments[7] === "revisions") {
+    return handleEvidenceRevision(request, env, admin, url, segments[4], segments[6]);
   }
 
   if (segments.length === 5 && segments[1] === "api" && segments[2] === "admin" &&
