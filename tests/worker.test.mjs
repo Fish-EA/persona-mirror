@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Script } from "node:vm";
 import worker from "../src/worker.mjs";
+import { ADMIN_JS } from "../src/admin/assets.mjs";
 
 function makeDb() {
   const state = {
@@ -894,7 +896,12 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(script, /\/evidence\//);
   assert.match(script, /loadEvidence/);
   assert.match(script, /openEvidenceDetail/);
+  assert.match(script, /\/revisions/);
+  assert.match(script, /submitEvidenceRevision/);
+  assert.match(script, /evidence-edit-reason/);
+  assert.match(script, /保存为新版本/);
   assert.match(script, /evidence-search.*addEventListener/);
+  assert.doesNotThrow(() => new Script(ADMIN_JS), "admin browser script must parse as valid JavaScript");
   assert.match(script, /event\.preventDefault\(\)/);
   assert.match(script, /evidenceDetailDialog/);
   assert.match(script, /listRequestId/);
@@ -903,6 +910,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.doesNotMatch(script, /innerHTML/);
   assert.match(html, /id="evidence-list"/);
   assert.match(html, /id="evidence-detail-dialog"/);
+  assert.match(html, /id="evidence-edit-form"/);
+  assert.match(html, /id="evidence-edit-reason"/);
   const css = await (await worker.fetch(
     new Request("https://dev.example.test/admin/styles.css"), env, ownerContext
   )).text();
