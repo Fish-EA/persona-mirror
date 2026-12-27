@@ -302,7 +302,7 @@
 - 申请前先展示清除范围和备份 / 平台日志 / 第三方副本边界，随后要求输入完整确认短语 `ERASE_PERSON_DATA`，再调用现有同源保护 API。
 - 进入 pending 后，人物在列表中显示“彻底清理中”；详情页禁用名称/备注编辑，隐藏导入与证据工作区。可执行操作只剩清理状态刷新；页面仍显示人物标题、ID 和已有汇总数字，便于 Owner 确认当前档案。
 - 状态检查仍返回 pending 时，界面明确表示“尚未完成”，不把持续待处理误报为成功或失败；档案 404 时关闭详情并刷新列表，告知活动档案已移除。
-- 根据政策 A，清理完成后不保存逐人完成回执，因此界面不会保留逐人“已完成”历史卡片。长期 pending 也不保存逐人错误详情；当前只能提示尚未完成，匿名化运维诊断仍待设计。
+- 根据政策 A，清理完成后不保存逐人完成回执，因此界面不会保留逐人“已完成”历史卡片。长期 pending 也不保存逐人错误详情；当前只能提示尚未完成，匿名化运维诊断设计稿已建立（`docs/PERSON_ERASURE_DIAGNOSTICS.md`），但全局计数表、更新代码、只读 API 和管理页仍未实现。
 - 前端/Worker 管理页检查覆盖 Owner identity gate、确认短语、清理状态入口、HTML/CSS 结构和脚本语法；UI/测试提交 `edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390` 的 run `52034612458` completed / success。随后运行时代码验证基准 `49cfc9bef18034967e18a7baf3b3c61d90d1eff6` 的 run `52035474973` 亦成功，120/120 tests pass，独立 HTML build 成功。这里不是浏览器真实点击 E2E。
 - 本次仅提交代码与文档：没有 apply migration 0006、部署 Worker、向真实 Tigris 发请求、删除真实对象或人物资料，也没有改 DNS / 路由。声音采样相关文件仍未修改。
 
@@ -312,3 +312,14 @@
 - 最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；GitHub Actions run `52035474973` completed / success，日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。其后的提交仅更新文档，没有更改运行时代码。
 - 这轮检查未发现 Worker / 迁移 / 存储核心代码被误改；最近代码变更集中在管理资源、Worker 管理页断言与进度文档。
 - CI 对管理 UI 的检查是脚本内容断言、JavaScript 语法解析和 HTML/CSS 结构断言；没有真实浏览器交互测试，也没有真实 Tigris / D1 / Worker 部署验证。
+
+
+## 10. Tigris 列表 fail-closed 修复与后续验收方案（2026-12-27）
+
+- 人工代码审查发现：原 XML 解析器在 HTTP 200 响应缺少 `IsTruncated` 时，会把缺失值按 `false` 处理，可能将不完整列表误判为空列表。
+- 已在 `src/storage/object-operations.mjs` 增加列表文档根节点、明确 `IsTruncated=true|false` 和截断页必要 marker 校验。无效正文、缺失截断标记或缺少分页 marker 均返回安全错误，人物清理流程停止，不会继续删除或最终提交 D1 擦除。
+- 新增测试覆盖普通对象列表、对象版本列表与人物清理调用链：即使 HTTP 200，只要 XML 不完整就 fail closed，且不会发出 DELETE。
+- 修复及测试提交：`5dd1f81cc0f60eb0f2b8faabf64c4669f7d12310`；Actions run `52036581886` completed / success，121/121 tests pass、0 fail / 0 skipped，独立 HTML build success。
+- 新增匿名化诊断设计稿 `docs/PERSON_ERASURE_DIAGNOSTICS.md`，明确仅使用单行 global aggregate、无时间戳和逐人标识；该设计尚未进入 migration / Worker。
+- 新增真实 Tigris 临时对象验收手册 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md`。它要求先只读核验 Bucket / Soft Delete / Object Lock / Snapshot / Fork，再使用随机测试前缀；手册未执行，真实 Bucket 请求仍为 0。
+- 当前真实 D1 0006 仍未应用、Worker 仍 Version 21、无真实对象/人物删除、无 DNS 或声音采样变更。
