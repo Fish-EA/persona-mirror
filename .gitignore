@@ -1,5 +1,7 @@
-# dependencies (the project intentionally has none)
+# dependencies and generated Cloudflare build output
 node_modules/
+.cloudflare/
+.dev.vars
 
 # logs / OS junk / editor state
 *.log

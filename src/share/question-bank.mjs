@@ -1,4 +1,6 @@
-import bank from "../../public/questions.js";
+import "../../public/questions.js";
+
+const bank = globalThis.SoulprintQuestions;
 if (!bank || !Array.isArray(bank.CHAPTERS)) {
   throw new Error("SOULPRINT question bank failed to load");
 }

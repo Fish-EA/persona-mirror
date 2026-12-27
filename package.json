@@ -7,9 +7,14 @@
     "start": "node server.mjs",
     "test": "node --test tests/engine.test.cjs tests/voice.test.cjs tests/server.test.cjs tests/ai-role-router.test.mjs tests/storage-provider.test.mjs tests/cloudflare-access.test.mjs tests/worker.test.mjs tests/persona-generator.test.mjs tests/ingestion-manifest.test.mjs tests/ingestion-jobs.test.mjs tests/ingestion-extract.test.mjs tests/ingestion-processor.test.mjs tests/ingestion-deletions.test.mjs tests/person-erasure.test.mjs tests/person-erasure-migration.test.mjs tests/person-erasure-sqlite.test.mjs tests/person-erasure-sandbox.test.mjs tests/share-links-migration.test.mjs",
     "build": "node build.mjs",
-    "sandbox:person-erasure": "node --test tests/person-erasure-sandbox.test.mjs"
+    "sandbox:person-erasure": "node --test tests/person-erasure-sandbox.test.mjs",
+    "build:worker": "cf build"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.19.0"
+  },
+  "type": "module",
+  "devDependencies": {
+    "cf": "1.4.0"
   }
 }
