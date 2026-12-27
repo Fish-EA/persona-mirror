@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getStorageConfiguration, getStorageStatus } from "../src/storage/provider.mjs";
 import { createPresignedObjectUrl } from "../src/storage/s3-presign.mjs";
-import { deleteStoredObject, uploadAndVerifyObject } from "../src/storage/object-operations.mjs";
+import {
+  deleteStoredObject,
+  deleteStoredObjectVersion,
+  erasePersonStoredObjects,
+  inspectTigrisBucket,
+  listStoredObjects,
+  listStoredObjectVersions,
+  purgeSoftDeletedObjectVersion,
+  uploadAndVerifyObject,
+} from "../src/storage/object-operations.mjs";
 
 const env = {
   STORAGE_PROVIDER: "tigris",
@@ -221,4 +230,227 @@ test("deletes an object through a short-lived signed DELETE", async () => {
   assert.equal(targetMethod, "DELETE");
   assert.equal(new URL(targetUrl).hostname, "persona-mirror-dev.t3.storage.dev");
   assert.equal(new URL(targetUrl).searchParams.get("X-Amz-Expires"), "120");
+});
+
+
+test("presigns bucket listings, version selectors, and the Tigris Soft Delete header", async () => {
+  const bucket = await createPresignedObjectUrl({
+    env, method: "HEAD", bucketOperation: true, now: NOW,
+  });
+  const headUrl = new URL(bucket.url);
+  assert.equal(headUrl.hostname, "persona-mirror-dev.t3.storage.dev");
+  assert.equal(headUrl.pathname, "/");
+
+  const versions = await createPresignedObjectUrl({
+    env, method: "GET", bucketOperation: true,
+    queryParams: [["versions", ""], ["prefix", "people/p-1/"], ["max-keys", 1000]],
+    now: NOW,
+  });
+  const versionsUrl = new URL(versions.url);
+  assert.equal(versionsUrl.searchParams.get("versions"), "");
+  assert.equal(versionsUrl.searchParams.get("prefix"), "people/p-1/");
+  assert.equal(versionsUrl.searchParams.get("max-keys"), "1000");
+
+  const purge = await createPresignedObjectUrl({
+    env, method: "DELETE", objectKey: "people/p-1/object.txt",
+    queryParams: [["versionId", "version-1"]],
+    additionalHeaders: { "x-tigris-soft-delete": "true" },
+    now: NOW,
+  });
+  assert.equal(new URL(purge.url).searchParams.get("versionId"), "version-1");
+  assert.equal(purge.headers["x-tigris-soft-delete"], "true");
+  assert.equal(
+    new URL(purge.url).searchParams.get("X-Amz-SignedHeaders"),
+    "host;x-tigris-soft-delete",
+  );
+});
+
+test("bucket signing rejects ambiguous operations and unapproved provider headers", async () => {
+  await assert.rejects(() => createPresignedObjectUrl({
+    env, method: "GET", bucketOperation: true, objectKey: "people/p-1/a", now: NOW,
+  }), /must not include an objectKey/);
+  await assert.rejects(() => createPresignedObjectUrl({
+    env, method: "GET", bucketOperation: true,
+    queryParams: [["X-Amz-Signature", "forged"]], now: NOW,
+  }), /reserved/);
+  await assert.rejects(() => createPresignedObjectUrl({
+    env, method: "GET", objectKey: "people/p-1/a",
+    additionalHeaders: { "x-tigris-snapshot": "true" }, now: NOW,
+  }), /unsupported additional signed header/);
+});
+
+test("lists Tigris keys and object versions with safe prefix checks and URL decoding", async () => {
+  const xml = '<?xml version="1.0"?><ListBucketResult><EncodingType>url</EncodingType>' +
+    '<IsTruncated>false</IsTruncated><Contents><Key>people%2Fp-1%2Fchat%20export.txt</Key></Contents>' +
+    '</ListBucketResult>';
+  const listed = await listStoredObjects({
+    env, prefix: "people/p-1/",
+    fetchImpl: async (url, init) => {
+      assert.equal(init.method, "GET");
+      assert.equal(new URL(url).searchParams.get("list-type"), "2");
+      return new Response(xml, { status: 200 });
+    },
+    now: NOW,
+  });
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.keys, ["people/p-1/chat export.txt"]);
+
+  const versionXml = '<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>' +
+    '<Version><Key>people%2Fp-1%2Fa.txt</Key><VersionId>v1</VersionId><IsLatest>true</IsLatest></Version>' +
+    '<DeleteMarker><Key>people%2Fp-1%2Fb.txt</Key><VersionId>d1</VersionId><IsLatest>true</IsLatest></DeleteMarker>' +
+    '</ListVersionsResult>';
+  const versions = await listStoredObjectVersions({
+    env, prefix: "people/p-1/",
+    fetchImpl: async (url) => {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get("versions"), "");
+      assert.equal(parsed.searchParams.get("prefix"), "people/p-1/");
+      return new Response(versionXml, { status: 200 });
+    },
+    now: NOW,
+  });
+  assert.equal(versions.ok, true);
+  assert.deepEqual(versions.items.map((item) => [item.kind, item.key, item.versionId]), [
+    ["version", "people/p-1/a.txt", "v1"],
+    ["delete_marker", "people/p-1/b.txt", "d1"],
+  ]);
+});
+
+test("Tigris version delete and Soft Delete purge sign versionId and extension header", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: new URL(url), method: init.method, headers: init.headers || {} });
+    return new Response(null, { status: 204 });
+  };
+  const removed = await deleteStoredObjectVersion({
+    env, objectKey: "people/p-1/a.txt", versionId: "v1", fetchImpl, now: NOW,
+  });
+  const purged = await purgeSoftDeletedObjectVersion({
+    env, objectKey: "people/p-1/a.txt", versionId: "v2", fetchImpl, now: NOW,
+  });
+  assert.equal(removed.ok, true);
+  assert.equal(purged.ok, true);
+  assert.equal(calls[0].url.searchParams.get("versionId"), "v1");
+  assert.equal(calls[0].headers["x-tigris-soft-delete"], undefined);
+  assert.equal(calls[1].url.searchParams.get("versionId"), "v2");
+  assert.equal(calls[1].headers["x-tigris-soft-delete"], "true");
+});
+
+test("person object erasure removes snapshot versions, delete markers, then purges Soft Delete versions", async () => {
+  const keyA = "people/p-erase/imports/file-a/a.txt";
+  const keyB = "people/p-erase/imports/file-b/b.txt";
+  const live = [
+    { kind: "Version", key: keyA, versionId: "version-a" },
+    { kind: "DeleteMarker", key: keyB, versionId: "marker-b" },
+  ];
+  const recoverable = [];
+  const calls = [];
+  const xmlTag = (tag, value) => "<" + tag + ">" + value + "</" + tag + ">";
+  const liveXml = () => '<ListVersionsResult><IsTruncated>false</IsTruncated>' +
+    live.map((item) => "<" + item.kind + ">" + xmlTag("Key", item.key) +
+      xmlTag("VersionId", item.versionId) + xmlTag("IsLatest", "true") + "</" + item.kind + ">").join("") +
+    "</ListVersionsResult>";
+  const deletedXml = () => '<ListVersionsResult><IsTruncated>false</IsTruncated>' +
+    recoverable.map((item) => "<Version>" + xmlTag("Key", item.key) +
+      xmlTag("VersionId", item.versionId) + xmlTag("SoftDeleted", "true") + "</Version>").join("") +
+    "</ListVersionsResult>";
+
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url);
+    const softDelete = init.headers?.["x-tigris-soft-delete"] === "true";
+    calls.push({ method: init.method, url: parsed, softDelete });
+    if (init.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { "x-tigris-enable-snapshot": "true" } });
+    }
+    if (init.method === "GET" && parsed.searchParams.has("versions")) {
+      return new Response(softDelete ? deletedXml() : liveXml(), { status: 200 });
+    }
+    if (init.method === "DELETE") {
+      const versionId = parsed.searchParams.get("versionId");
+      if (softDelete) {
+        const index = recoverable.findIndex((item) => item.versionId === versionId);
+        if (index >= 0) recoverable.splice(index, 1);
+      } else {
+        const index = live.findIndex((item) => item.versionId === versionId);
+        if (index >= 0) recoverable.push(live.splice(index, 1)[0]);
+      }
+      return new Response(null, { status: 204 });
+    }
+    throw new Error("unexpected Tigris request");
+  };
+
+  const result = await erasePersonStoredObjects({
+    env, personId: "p-erase", maxDeletes: 25, fetchImpl, now: NOW,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.complete, true);
+  assert.equal(result.deleted, 4);
+  assert.equal(live.length, 0);
+  assert.equal(recoverable.length, 0);
+  assert.ok(calls.filter((call) => call.method === "DELETE" && !call.softDelete)
+    .every((call) => !!call.url.searchParams.get("versionId")));
+  assert.equal(calls.filter((call) => call.method === "DELETE" && call.softDelete).length, 2);
+});
+
+test("person object erasure handles a non-snapshot bucket and explicitly disabled Soft Delete", async () => {
+  const keys = ["people/p-plain/a.txt", "people/p-plain/b.txt"];
+  const deleted = [];
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url);
+    if (init.method === "HEAD") return new Response(null, { status: 200 });
+    if (init.method === "GET" && parsed.searchParams.get("list-type") === "2") {
+      const contents = keys.map((key) => "<Contents><Key>" + key + "</Key></Contents>").join("");
+      return new Response("<ListBucketResult><IsTruncated>false</IsTruncated>" + contents + "</ListBucketResult>", { status: 200 });
+    }
+    if (init.method === "DELETE" && !init.headers?.["x-tigris-soft-delete"]) {
+      const key = decodeURIComponent(parsed.pathname.slice(1));
+      deleted.push(key);
+      keys.splice(keys.indexOf(key), 1);
+      return new Response(null, { status: 204 });
+    }
+    if (init.method === "GET" && parsed.searchParams.has("versions")) {
+      return new Response("<Error><Code>SoftDeleteNotEnabled</Code><Message>Soft Delete is not enabled on this bucket</Message></Error>", { status: 400 });
+    }
+    throw new Error("unexpected Tigris request");
+  };
+  const result = await erasePersonStoredObjects({
+    env, personId: "p-plain", maxDeletes: 25, fetchImpl, now: NOW,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.complete, true);
+  assert.equal(result.softDeleteEnabled, false);
+  assert.equal(deleted.length, 2);
+});
+
+test("person object erasure fails closed for forked buckets and ambiguous Soft Delete errors", async () => {
+  const forked = await erasePersonStoredObjects({
+    env, personId: "p-fork",
+    fetchImpl: async (_url, init) => init.method === "HEAD"
+      ? new Response(null, { status: 200, headers: { "x-tigris-is-fork-parent": "true" } })
+      : new Response(null, { status: 500 }),
+    now: NOW,
+  });
+  assert.equal(forked.ok, false);
+  assert.equal(forked.errorCode, "storage_fork_topology_requires_manual_review");
+
+  let deleteCalls = 0;
+  const ambiguous = await erasePersonStoredObjects({
+    env, personId: "p-ambiguous",
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(url);
+      if (init.method === "HEAD") return new Response(null, { status: 200 });
+      if (init.method === "GET" && parsed.searchParams.get("list-type") === "2") {
+        return new Response("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>", { status: 200 });
+      }
+      if (init.method === "GET" && parsed.searchParams.has("versions")) {
+        return new Response("<Error><Code>AccessDenied</Code><Message>not permitted</Message></Error>", { status: 403 });
+      }
+      if (init.method === "DELETE") deleteCalls += 1;
+      return new Response(null, { status: 403 });
+    },
+    now: NOW,
+  });
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.errorCode, "storage_soft_delete_listing_failed");
+  assert.equal(deleteCalls, 0);
 });
