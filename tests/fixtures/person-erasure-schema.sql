@@ -60,6 +60,7 @@ CREATE TABLE ingestion_file_manifest (
   person_id TEXT NOT NULL REFERENCES people(id),
   job_id TEXT NOT NULL REFERENCES ingestion_jobs(id),
   storage_object_id TEXT REFERENCES storage_objects(id),
+  object_key TEXT,
   deleted_at TEXT,
   deletion_status TEXT
 );

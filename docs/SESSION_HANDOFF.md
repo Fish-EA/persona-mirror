@@ -379,3 +379,12 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 测试覆盖计数分类、未知错误脱敏、不同人物共用同一 global 计数行、进度/等待不计失败、migration 单行约束与人物擦除后诊断行保留，以及 API 的 Owner / Access / HTTP 方法保护。
 - 当前变更仅是 Git 分支代码、测试和文档；migration 0006 仍未 apply，Worker 仍未 deploy，未请求真实 Tigris、未上传或删除真实对象，未修改 DNS、fishe.qzz.io、Worker Route、Custom Domain、Preview 或声音采样内容。
 - 本次提交的 CI 以提交后最新 GitHub Actions 记录为准；交接时重新读取当前 HEAD 和最新 run，不沿用旧的 121/121 成绩作为本次实现的验证结果。
+
+## 17. 离线合成数据清理沙盒（2026-12-27）
+
+- 新增 tests/person-erasure-sandbox.test.mjs：使用操作系统临时目录中的 SQLite 文件加载 test fixture 与未应用 migration 0006，直接调用生产 processPendingPersonErasure() 和对象删除实现；D1 接口仅由本地 Python sqlite3 bridge 模拟。
+- Tigris 访问注入 fake fetch，固定 host 为 synthetic-bucket.synthetic.invalid，只模拟 HEAD / ListObjectVersions / version DELETE / Soft Delete purge；拒绝其他主机、PUT 和非预期方法，不调用全局 fetch，不读取 .env 或进程中的部署凭据。
+- 演练 27 个合成版本跨多轮清理，确认对象存储清理完成前不执行 D1 最终事务；完成后仅删除目标合成人物及关联数据，旁观人物保留；全局完成/诊断单行保留。
+- 故障演练包括 Fork Bucket fail-closed 与 D1 object_key 越界前置拦截；两者都不发起越界 DELETE，诊断只增加相应 global 计数。
+- 新增 npm run sandbox:person-erasure，并把沙盒测试并入 npm test / CI；新增 docs/PERSON_ERASURE_SANDBOX.md 说明运行、覆盖和限制。
+- 本轮仅增加代码、测试和文档；没有 apply migration 0006、访问真实 D1/Tigris、调用 Worker API、部署、改 DNS / fishe.qzz.io、Worker Route / Custom Domain / Preview，也没有改动声音采样内容。
