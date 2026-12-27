@@ -63,7 +63,7 @@ Cloudflare Workers Logs 当前配置为持久化、10% 采样、query-string red
 
 - Tigris Soft Delete 是 Bucket 级设置；启用时普通 DELETE 会生成可恢复版本，保留期 7–90 天（首次启用默认 7 天），期间仍占用存储。
 - Tigris Snapshot Bucket 会启用对象版本能力；不带 versionId 的普通 DELETE 只创建 delete marker，旧版本仍可能可读；按 versionId 删除会从 Bucket 与所有快照中清除该版本。若 Soft Delete 启用，还需按 Soft Delete purge 流程永久清除。快照可通过 ListBuckets + `X-Tigris-Snapshot` 列举，指定快照内容可通过 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查。
-- 官方 S3 API 支持 ListObjectsV2 / ListObjectVersions（含前缀与分页能力）；项目代码目前尚未接入这些枚举/版本清理逻辑。
+- 官方 S3 API 支持 ListObjectsV2 / ListObjectVersions（含前缀与分页能力）；`feature/cloud-foundation` 已加入人物前缀枚举、Snapshot 版本 / delete marker 清理、Soft Delete 枚举与 purge 的代码路径（`src/storage/object-operations.mjs`）。这些能力尚未向真实 Bucket 发请求验证，也尚未部署到当前 Worker。
 - 当前 Bucket 是否启用 Soft Delete、Snapshot、Object Lock / Legal Hold 尚未核实。单次 DELETE 成功不能被理解为永久擦除。Object Lock 依赖 Snapshot/对象版本；官方文档说明已有 Bucket 通常先启用 Snapshot，再通过 CLI/API 启用 Object Lock，Console 开关主要出现在创建 Bucket 时。
 - 参考：<https://www.tigrisdata.com/docs/buckets/soft-delete/>、<https://www.tigrisdata.com/docs/snapshots/>、<https://www.tigrisdata.com/docs/api/s3/>.
 
