@@ -2650,12 +2650,86 @@ test("Worker generates, persists, reloads, and regenerates one unified Skill rev
   }
 });
 
+
+test("Owner AI connection probe sends only generic text and never returns a key", async () => {
+  const DB = makeDb();
+  const env = { ...envFor(DB), SOULPRINT_API_KEY: "test-only-secret" };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls += 1;
+    assert.equal(String(url), "https://api.deepseek.com/v1/chat/completions");
+    assert.equal(init.headers.Authorization, "Bearer test-only-secret");
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.messages[1].content, "请只回复两个大写字母：OK");
+    assert.doesNotMatch(JSON.stringify(payload), /人物|问卷|聊天|测试人物/);
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "OK" } }],
+    }), { status: 200 });
+  };
+  try {
+    const response = await worker.fetch(new Request("https://dev.example.test/api/admin/ai/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+      body: "{}",
+    }), env, ownerContext);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body, {
+      ok: true, provider: "openai", model: "deepseek-chat", responseReceived: true,
+    });
+    assert.equal(calls, 1);
+    assert.equal(DB.state.profiles.length, 0);
+    assert.equal(DB.state.audits.length, 0);
+    assert.doesNotMatch(JSON.stringify(body), /test-only-secret|OK/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("AI connection probe requires Owner, same-origin POST, and a configured key", async () => {
+  const DB = makeDb();
+  let response = await worker.fetch(new Request("https://dev.example.test/api/admin/ai/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+    body: "{}",
+  }), envFor(DB), ownerContext);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "ai_not_configured");
+
+  DB.state.admins.push({
+    id: "admin-ai-test", email: "admin@example.com", role: "admin",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  const env = { ...envFor(DB), ADMIN_EMAIL_ALLOWLIST: "owner@example.com,admin@example.com",
+    SOULPRINT_API_KEY: "test-only-secret" };
+  const adminContext = { access: { getIdentity: async () => ({ email: "admin@example.com" }) } };
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/ai/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+    body: "{}",
+  }), env, adminContext);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "owner_required");
+
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/ai/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://attacker.example.test" },
+    body: "{}",
+  }), envFor(DB), ownerContext);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "cross_origin_request_blocked");
+});
+
 test("Owner admin bundle includes the unified Skill workflow and safe result controls", () => {
   assert.match(ADMIN_JS, /generation-speaker/);
   assert.match(ADMIN_JS, /generate-skill-button/);
   assert.match(ADMIN_JS, /loadGeneration/);
   assert.match(ADMIN_JS, /导出 Markdown/);
   assert.match(ADMIN_JS, /SOULPRINT_API_KEY/);
+  assert.match(ADMIN_JS, /ai-test-button/);
+  assert.match(ADMIN_JS, /api\/admin\/ai\/test/);
+  assert.match(ADMIN_JS, /不会发送问卷、聊天记录或人物资料/);
   assert.doesNotMatch(ADMIN_JS, /SOULPRINT_API_KEY\s*[:=]\s*["'][^"']+/);
 });
 

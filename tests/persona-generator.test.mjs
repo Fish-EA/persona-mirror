@@ -196,7 +196,7 @@ test("AI connection test sends only the generic OK prompt and never returns prov
       requestBody = JSON.parse(init.body);
       return new Response(JSON.stringify({
         choices: [{ message: { content: "OK" } }],
-      }), { status: 200 }),
+      }), { status: 200 });
     },
   });
   assert.deepEqual(result, {

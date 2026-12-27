@@ -184,9 +184,11 @@ export const ADMIN_HTML = String.raw`<!doctype html>
           </div>
           <p id="generation-status" class="generation-status" role="status" aria-live="polite">正在读取问卷、聊天证据与服务配置…</p>
           <div class="generation-actions">
+            <button class="button light" id="ai-test-button" type="button" disabled>测试 AI 连接</button>
             <button class="button primary" id="generate-skill-button" type="button" disabled>生成最终 Skill</button>
             <button class="button light" id="generation-refresh-button" type="button">刷新状态</button>
           </div>
+          <p id="ai-connection-status" class="ai-test-status" role="status" aria-live="polite">连接测试只发送通用的「请回复 OK」请求，不会发送问卷、聊天记录或人物资料。</p>
           <p class="share-help">只有本人发言人标签匹配的聊天文本会作为口吻样本；未核验、已排除的证据不会发送给模型。生成时，所选问卷和聊天证据会发送至后台配置的 AI 服务商。</p>
         </div>
         <div id="skill-result" class="skill-result" hidden></div>
@@ -405,6 +407,9 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .generation-status.success { color: #42634a; background: #eff4ee; }
 .generation-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .generation-actions .button:disabled { cursor: not-allowed; opacity: .48; }
+.ai-test-status { margin: 8px 0 0; color: #92988e; font-size: 9px; line-height: 1.6; }
+.ai-test-status.success { color: #42634a; }
+.ai-test-status.error { color: #9c5149; }
 .skill-result { display: grid; gap: 10px; margin-top: 10px; border: 1px solid #e5e9e1; border-radius: 8px; background: white; padding: 12px; }
 .skill-result-head { display: grid; gap: 4px; }
 .skill-result-head strong { color: #445346; font-size: 13px; }
@@ -590,7 +595,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0, submissions: [], submissionQuestionLabels: {}, submissionLoading: false, submissionRequestId: 0, generationStatus: null, generationLoading: false, generationBusy: false, generationRequestId: 0 };
+  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0, submissions: [], submissionQuestionLabels: {}, submissionLoading: false, submissionRequestId: 0, generationStatus: null, generationLoading: false, generationBusy: false, generationRequestId: 0, aiTestBusy: false, aiTestMessage: "", aiTestError: false };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -625,6 +630,8 @@ export const ADMIN_JS = String.raw`(() => {
       share_link_changed_concurrently: "链接状态刚刚发生变化，请刷新后重试。",
       survey_submissions_unavailable: "暂时无法读取答卷，请刷新后重试。",
       ai_not_configured: "后台 AI 服务尚未配置，请先设置 Worker Secret：SOULPRINT_API_KEY。",
+      ai_connection_test_unavailable: "AI 连接测试暂时未完成，请检查后台配置后重试。",
+      unsupported_ai_test_field: "连接测试请求不应包含其他资料。",
       survey_submission_required: "该人物还没有公开问卷答卷。",
       survey_answers_insufficient: "问卷完成度不足，无法生成可靠的人格 Skill。",
       target_speaker_required: "请选择聊天记录中代表本人的发言人。",
@@ -1453,11 +1460,17 @@ export const ADMIN_JS = String.raw`(() => {
     const modelNode = $("#generation-model-label");
     const speakerSelect = $("#generation-speaker");
     const button = $("#generate-skill-button");
+    const testButton = $("#ai-test-button");
+    const testStatus = $("#ai-connection-status");
     const data = state.generationStatus;
     if (!data) {
       statusNode.textContent = state.generationLoading ? "正在读取问卷、聊天证据与服务配置…" : "尚未读取生成状态。";
       modelNode.textContent = "模型配置未知";
       button.disabled = true;
+      testButton.disabled = true;
+      testButton.textContent = state.aiTestBusy ? "正在测试…" : "测试 AI 连接";
+      testStatus.textContent = state.aiTestMessage ||
+        "连接测试只发送通用的「请回复 OK」请求，不会发送问卷、聊天记录或人物资料。";
       renderSkillResult(null);
       return;
     }
@@ -1506,6 +1519,12 @@ export const ADMIN_JS = String.raw`(() => {
       !data.person?.archivedAt && data.person?.erasureStatus === "active";
     button.disabled = !ready || state.generationBusy || state.generationLoading;
     button.textContent = state.generationBusy ? "正在生成并保存…" : "生成最终 Skill";
+    testButton.disabled = !data.ai?.configured || state.aiTestBusy || state.generationLoading;
+    testButton.textContent = state.aiTestBusy ? "正在测试…" : "测试 AI 连接";
+    testStatus.textContent = state.aiTestMessage ||
+      "连接测试只发送通用的「请回复 OK」请求，不会发送问卷、聊天记录或人物资料。";
+    testStatus.className = "ai-test-status" + (state.aiTestMessage
+      ? (state.aiTestError ? " error" : " success") : "");
     renderSkillResult(data.currentSkill);
   }
 
@@ -1528,6 +1547,28 @@ export const ADMIN_JS = String.raw`(() => {
       $("#generation-status").textContent = error.message;
       $("#generate-skill-button").disabled = true;
       toast(error.message, true);
+    }
+  }
+
+
+  async function testAIConnection() {
+    if (!state.generationStatus?.ai?.configured || state.aiTestBusy) return;
+    state.aiTestBusy = true;
+    state.aiTestError = false;
+    state.aiTestMessage = "正在发送不含人物资料的通用连接测试…";
+    renderGenerationPanel();
+    try {
+      const result = await api("/api/admin/ai/test", { method: "POST", body: {} });
+      state.aiTestError = false;
+      state.aiTestMessage = "连接成功：" + result.provider + " / " + result.model + "。未发送任何人物资料。";
+      toast("AI 服务连接测试成功。");
+    } catch (error) {
+      state.aiTestError = true;
+      state.aiTestMessage = error.message;
+      toast(error.message, true);
+    } finally {
+      state.aiTestBusy = false;
+      renderGenerationPanel();
     }
   }
 
@@ -2096,6 +2137,7 @@ export const ADMIN_JS = String.raw`(() => {
   $("#share-create-button").addEventListener("click", createShareLink);
   $("#share-copy-button").addEventListener("click", copyCreatedShareLink);
   $("#submission-refresh-button").addEventListener("click", () => loadSubmissions(true));
+  $("#ai-test-button").addEventListener("click", testAIConnection);
   $("#generate-skill-button").addEventListener("click", generateSkill);
   $("#generation-refresh-button").addEventListener("click", () => loadGeneration(true));
   $("#generation-speaker").addEventListener("change", renderGenerationPanel);
