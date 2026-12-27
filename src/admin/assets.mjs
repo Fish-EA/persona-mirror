@@ -109,14 +109,21 @@ export const ADMIN_HTML = String.raw`<!doctype html>
           <label class="field"><span>有效期</span><select id="share-expiry-days"><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option><option value="never">永不过期</option></select></label>
           <label class="field"><span>最多提交次数</span><input id="share-max-submissions" type="number" min="1" max="100" step="1" value="1" inputmode="numeric"></label>
         </div>
-        <p class="share-help">链接密钥只在创建时显示一次，数据库只保存密钥哈希。公开答题入口正在下一阶段接入；目前创建的链接暂时不能发给参与者。</p>
+        <p class="share-help">链接可直接发给参与者填写原版问卷。答题者提交后，答卷会显示在下方「参与者答卷」中；链接密钥只在创建时显示一次，数据库只保存密钥哈希。</p>
         <div class="share-actions"><button class="button primary" id="share-create-button" type="button">创建分享链接</button></div>
         <div class="share-created" id="share-created-result" hidden>
           <label class="field"><span>新链接（仅创建时显示）</span><input id="share-created-url" type="text" readonly></label>
           <div class="share-actions"><button class="button light" id="share-copy-button" type="button">复制链接</button></div>
-          <p class="share-help">请先自行保存。关闭人物详情后不会再次显示原始密钥；等公开问卷页面接通后再发送给参与者。</p>
+          <p class="share-help">请先自行保存。关闭人物详情后不会再次显示原始密钥；这条链接现在可以发给参与者。</p>
         </div>
         <div class="share-link-list" id="share-link-list" aria-live="polite"><p class="import-empty">正在读取分享链接…</p></div>
+      </section>
+      <section class="submission-section">
+        <div class="section-title">
+          <div><h3>参与者答卷</h3><p class="section-hint">通过分享链接提交的原始问卷回答，仅 Owner 可查看。</p></div>
+          <div class="submission-heading-actions"><span id="submission-count">0 份</span><button class="row-button" id="submission-refresh-button" type="button">刷新</button></div>
+        </div>
+        <div id="submission-list" class="submission-list" aria-live="polite" aria-busy="false"><p class="profile-empty">正在读取答卷…</p></div>
       </section>
       <section class="profile-section"><div class="section-title"><h3>人格档案</h3><span id="profile-count">0 条</span></div><div id="profile-list" class="profile-list"></div></section>
       <section class="import-section">
@@ -357,6 +364,18 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .share-link-meta { color: #93998f; font-size: 9px; line-height: 1.6; }
 .share-link-status { color: #627263; background: #f0f2ed; border-radius: 4px; padding: 4px 6px; font-size: 9px; }
 .share-link-status.expired, .share-link-status.revoked, .share-link-status.full { color: #9c5d54; background: #f6ecea; }
+.submission-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
+.submission-heading-actions { display: flex; align-items: center; gap: 8px; }
+.submission-list { display: grid; gap: 8px; }
+.submission-card { border: 1px solid #eeeee8; border-radius: 7px; background: #fff; padding: 10px 11px; }
+.submission-card summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; color: #525b51; font-size: 10px; font-weight: 650; }
+.submission-card summary::marker { color: #9aa092; }
+.submission-meta { color: #93998f; font-size: 9px; font-weight: 400; }
+.submission-answer-list { display: grid; gap: 9px; margin-top: 12px; padding-top: 11px; border-top: 1px solid #f0efeb; }
+.submission-answer-row { display: grid; gap: 3px; }
+.submission-answer-row strong { color: #667060; font-size: 10px; font-weight: 650; }
+.submission-answer-row p { margin: 0; color: #444b42; font-size: 10px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.submission-empty-answer { color: #a2a79d !important; }
 .profile-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
 .section-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .section-title h3 { font-size: 12px; margin: 0; font-weight: 650; }
@@ -525,7 +544,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0 };
+  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0, submissions: [], submissionQuestionLabels: {}, submissionLoading: false, submissionRequestId: 0 };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -558,6 +577,7 @@ export const ADMIN_JS = String.raw`(() => {
       unsupported_share_link_field: "分享链接设置包含不支持的字段。",
       share_link_already_revoked: "该分享链接已经撤销。",
       share_link_changed_concurrently: "链接状态刚刚发生变化，请刷新后重试。",
+      survey_submissions_unavailable: "暂时无法读取答卷，请刷新后重试。",
       write_rate_limit_exceeded: "操作过于频繁，请稍后再试。",
       cross_origin_request_blocked: "请求来源校验失败，请刷新页面后重试。",
       person_is_already_archived: "该档案已经归档。",
@@ -820,6 +840,7 @@ export const ADMIN_JS = String.raw`(() => {
     $("#save-button").hidden = archived || pending;
     $("#archive-button").hidden = archived || pending;
     $(".share-section").hidden = !state.isOwner || pending || archived;
+    $(".submission-section").hidden = !state.isOwner || pending;
     $(".profile-section").hidden = pending;
     $(".import-section").hidden = pending;
     $(".evidence-section").hidden = pending;
@@ -870,6 +891,7 @@ export const ADMIN_JS = String.raw`(() => {
         $("#share-created-result").hidden = true;
         $("#share-created-url").value = "";
         if (state.isOwner && !result.person.archivedAt) loadShareLinks(true);
+        if (state.isOwner) loadSubmissions(true);
         loadEvidence(true);
         loadImports(true);
       }
@@ -1192,7 +1214,7 @@ export const ADMIN_JS = String.raw`(() => {
       $("#share-created-url").value = new URL(result.path, window.location.origin).href;
       $("#share-created-result").hidden = false;
       await loadShareLinks(false);
-      toast("分享链接已创建。公开问卷入口接通前，请先不要发给参与者。");
+      toast("分享链接已创建，可以发给参与者填写原版问卷。");
     } catch (error) {
       toast(error.message, true);
     } finally {
@@ -1226,11 +1248,78 @@ export const ADMIN_JS = String.raw`(() => {
         input.select();
         if (!document.execCommand("copy")) throw new Error("clipboard_unavailable");
       }
-      toast("已复制链接。请等公开问卷入口接通后再发送给参与者。");
+      toast("已复制分享链接，可以发给参与者填写原版问卷。");
     } catch {
       input.focus();
       input.select();
       toast("自动复制不可用，链接已选中，请手动复制。", true);
+    }
+  }
+
+
+  function renderSubmissions() {
+    const container = $("#submission-list");
+    container.replaceChildren();
+    container.setAttribute("aria-busy", state.submissionLoading ? "true" : "false");
+    $("#submission-count").textContent = state.submissions.length + " 份";
+    if (state.submissionLoading && !state.submissions.length) {
+      container.append(element("p", "profile-empty", "正在读取答卷…"));
+      return;
+    }
+    if (!state.submissions.length) {
+      container.append(element("p", "profile-empty", "还没有参与者提交答卷。"));
+      return;
+    }
+
+    state.submissions.forEach((submission, index) => {
+      const details = element("details", "submission-card");
+      const summary = element("summary");
+      const modeLabel = submission.surveyMode === "quick" ? "速写版 · 52 题" : "深描版 · 204 题";
+      summary.append(element("span", "", modeLabel + " · " + formatDate(submission.submittedAt)));
+      summary.append(element("span", "submission-meta",
+        "第 " + (state.submissions.length - index) + " 份 · 已答 " +
+        Object.keys(submission.answers || {}).length + " 题"));
+      details.append(summary);
+
+      const answerList = element("div", "submission-answer-list");
+      const labels = state.submissionQuestionLabels[submission.surveyMode] || [];
+      const answers = submission.answers || {};
+      labels.forEach((question) => {
+        if (!Object.prototype.hasOwnProperty.call(answers, question.id)) return;
+        const row = element("div", "submission-answer-row");
+        row.append(element("strong", "", question.label));
+        const value = answers[question.id];
+        const formatted = Array.isArray(value) ? value.join("、") :
+          (typeof value === "number" ? value + "/5" : String(value));
+        row.append(element("p", "", formatted));
+        answerList.append(row);
+      });
+      if (!answerList.childElementCount) {
+        answerList.append(element("p", "submission-empty-answer", "没有可显示的回答。"));
+      }
+      details.append(answerList);
+      container.append(details);
+    });
+  }
+
+  async function loadSubmissions(showLoading) {
+    if (!state.activePerson || !state.isOwner) return;
+    const requestId = ++state.submissionRequestId;
+    const personId = state.activePerson.id;
+    state.submissionLoading = !!showLoading;
+    if (showLoading) renderSubmissions();
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/submissions");
+      if (requestId !== state.submissionRequestId || state.activePerson?.id !== personId) return;
+      state.submissions = result.submissions || [];
+      state.submissionQuestionLabels = result.questionLabels || {};
+      state.submissionLoading = false;
+      renderSubmissions();
+    } catch (error) {
+      if (requestId !== state.submissionRequestId || state.activePerson?.id !== personId) return;
+      state.submissionLoading = false;
+      renderSubmissions();
+      toast(error.message, true);
     }
   }
 
@@ -1735,6 +1824,7 @@ export const ADMIN_JS = String.raw`(() => {
   $("#erase-check-button").addEventListener("click", refreshErasureStatus);
   $("#share-create-button").addEventListener("click", createShareLink);
   $("#share-copy-button").addEventListener("click", copyCreatedShareLink);
+  $("#submission-refresh-button").addEventListener("click", () => loadSubmissions(true));
   $("#import-source-kind").addEventListener("change", applyImportAccept);
   $("#import-file-input").addEventListener("change", renderSelectedImportFiles);
   $("#import-upload-button").addEventListener("click", uploadSelectedFiles);
@@ -1765,6 +1855,11 @@ export const ADMIN_JS = String.raw`(() => {
     state.evidenceDetailRequestId += 1;
     state.importRequestId += 1;
     state.shareRequestId += 1;
+    state.submissionRequestId += 1;
+    state.submissions = [];
+    state.submissionQuestionLabels = {};
+    state.submissionLoading = false;
+    renderSubmissions();
     state.shareLinks = [];
     state.shareLoading = false;
     $("#share-created-result").hidden = true;

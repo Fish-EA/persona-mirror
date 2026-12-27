@@ -2311,6 +2311,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(html, /<title>采集室/);
   assert.match(html, /公开问卷分享/);
   assert.match(html, /share-survey-mode/);
+  assert.match(html, /参与者答卷/);
+  assert.match(html, /submission-refresh-button/);
   assert.match(html, /src="\/admin\/app\.js"/);
   assert.match(html, /href="\/admin\/styles\.css"/);
   assert.doesNotMatch(html, /https?:\/\//);
