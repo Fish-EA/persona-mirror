@@ -388,3 +388,15 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 故障演练包括 Fork Bucket fail-closed 与 D1 object_key 越界前置拦截；两者都不发起越界 DELETE，诊断只增加相应 global 计数。
 - 新增 npm run sandbox:person-erasure，并把沙盒测试并入 npm test / CI；新增 docs/PERSON_ERASURE_SANDBOX.md 说明运行、覆盖和限制。
 - 本轮仅增加代码、测试和文档；没有 apply migration 0006、访问真实 D1/Tigris、调用 Worker API、部署、改 DNS / fishe.qzz.io、Worker Route / Custom Domain / Preview，也没有改动声音采样内容。
+
+
+## 18. 产品优先级修订：公开分享与问卷是核心流程（2026-12-27）
+
+- 用户明确更正：**公开分享链接与参与者问卷提交为高优先级**，不是以后再做的可选功能。项目真正的使用闭环为：Owner 建档并生成链接 → 朋友打开链接填写问卷并提交 → Owner 查看答卷、整理资料并生成/交付人格结果。
+- 项目是单 Owner、少量参与者、可能短期运行的网站。精简目标是减少可选后台复杂度，不是删掉公开分享/问卷主流程。
+- 第一版应复用现有 52 题 / 204 题问卷题库，Owner 管理分享链接，参与者无需登录/配置 AI；链接支持高熵 token、只存 token hash、撤销、有效期和提交次数上限。
+- 现有 migration 0001 已包含 `share_links` 和 `survey_submissions` 表，但当前 Worker 尚无公开链接读取和问卷提交业务路由。表存在不代表流程已经实现。
+- 简化后的 MVP 可先用一个服务端默认模型、Owner 主动触发生成；多模型岗位调度、供应商目录、OCR、PDF/ZIP、音频转写和复杂运维自动化均后置。
+- 默认不公开生成结果；结果访问需 Owner 明确授权。答卷用途/保存范围需在提交前清楚告知。
+- 详见 `docs/IMPLEMENTATION_PLAN.md` 的“产品优先级（2026-12-27 决策修订）”和“阶段 3：公开分享与问卷提交（高优先级）”。
+- 本次是产品路线图与交接文档调整，不代表公开分享功能已经实现或部署；不改 Worker 运行时代码、D1 migration、Cloudflare 资源、DNS、声音采样相关文件。

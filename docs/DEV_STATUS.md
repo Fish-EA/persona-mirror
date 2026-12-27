@@ -314,3 +314,12 @@
 - 未 apply migration 0006、未 deploy Worker、未删除真实人物资料。
 - 未修改 DNS / `fishe.qzz.io`、Worker Routes、Custom Domain、workers.dev / Preview。
 - 未修改声音采样、录音、IndexedDB、声音 ZIP 或 ATiLink 声音包。
+
+
+## 产品范围优先级修订（2026-12-27）
+
+- 用户已明确：公开分享链接和参与者问卷提交是高优先级核心产品流程，不能归为暂缓功能。
+- 当前实际状态：migration 0001 已有 `share_links`、`survey_submissions` 表；当前 Worker 还没有公开 token 访问、公开问卷页面/API 或答卷提交路由。
+- 第一版目标：Owner 为人物创建/撤销链接；朋友通过高熵 token 访问 52/204 题问卷并提交；Owner 在人物详情查看答卷；再通过一个默认服务端模型生成和导出结果。
+- 简化的是多岗位 AI 调度、复杂供应商目录、OCR/音频转写、复杂任务编排和高级运维；不删掉参与者分享/提交主流程。
+- 这只是优先级与路线图修订，没有修改运行时代码或真实 Cloudflare 资源。实施前继续遵守已应用 migration 0001–0005 不修改、0006 未经单独授权不 apply、正式域名/路由/DNS 不变等边界。
