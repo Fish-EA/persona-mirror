@@ -146,9 +146,10 @@
 - Worker Owner-only 冻结入口：要求同源与 `ERASE_PERSON_DATA` 明确确认；冻结后撤销分享链接并取消排队/运行中的导入任务。
 - 写入口和 Cron 路径检查 pending；上传操作租约防止清理扫描与在途上传竞争。
 - Tigris 模块实现人物前缀对象列表、Snapshot 版本 / delete marker 处理、Soft Delete 独立枚举与 purge、分批 Cron 续跑；Fork、权限拒绝、不完整响应和异常状态 fail closed。
+- 最新人工审查修复了列表 XML 的 fail-open 风险：普通对象与版本列表都必须有正确根节点、明确的 `IsTruncated` 值；截断页必须带分页 marker。HTTP 200 但缺字段的响应会停止清理，不会把它当作空目录。
 - D1 清理在 Tigris 对象视图全部处理完成后，使用一个 batch 事务按依赖顺序清除人物关联数据；提交前核对所有登记 object key 是否属于该人物前缀，不匹配就暂停并保留 pending。
 - Owner 管理 UI 已加入清理范围提示、二次确认与输入确认短语、pending 状态、编辑/导入/证据操作冻结，以及手动状态刷新。
-- 运行时代码验证基准 commit `49cfc9bef18034967e18a7baf3b3c61d90d1eff6` 的 Actions run `52035474973` completed / success；120/120 tests pass，独立 HTML build success。UI 检查为静态脚本断言/语法解析/HTML/CSS 结构检查，不是浏览器 E2E。
+- 运行时代码验证基准 commit `5dd1f81cc0f60eb0f2b8faabf64c4669f7d12310` 的 Actions run `52036581886` completed / success；121/121 tests pass，独立 HTML build success。管理 UI 检查为静态脚本断言/语法解析/HTML/CSS 结构检查，不是浏览器 E2E。
 
 **仍未完成 / 不可对真实人物宣称已可用：**
 - 真实 D1 仍只应用 migrations 0001–0005；0006 仅在开发分支，尚未 apply。
@@ -156,7 +157,8 @@
 - Tigris Bucket 的 Snapshot、Soft Delete、Fork、Object Lock / Legal Hold 实际配置未知；尚未发起真实 Tigris 网络请求或临时对象验收。
 - 没有真实人物对象或 D1 资料被删除。
 - D1 Time Travel / 备份恢复、Cloudflare Logs、ATiLink / AI 服务商留存和设备本地副本仍需核实；恢复策略不得复活已清理资料。
-- 当前 UI 不持久化逐人失败详情；长期 pending 时只能显示未完成，匿名化故障诊断仍待设计。
+- 当前 UI 不持久化逐人失败详情；长期 pending 时只能显示未完成。匿名化故障诊断设计稿已建立（`docs/PERSON_ERASURE_DIAGNOSTICS.md`），但全局计数表、更新逻辑、只读 API 与管理 UI 尚未实现。
+- 真实 Tigris 临时对象验收手册已建立（`docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md`），当前仅是步骤与停止条件，没有发起真实请求。
 - 真实环境迁移、部署或临时对象验证必须单独向用户说明影响并取得明确授权。正式域名 `fishe.qzz.io`、DNS、Worker Route、Custom Domain、workers.dev / Preview 继续保持未改动。
 
 详细实现状态与政策边界见 `docs/PERSON_DATA_ERASURE.md`、`docs/DEV_STATUS.md` 和 `docs/SESSION_HANDOFF.md`。
