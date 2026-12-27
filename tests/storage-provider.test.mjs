@@ -295,6 +295,27 @@ test("lists Tigris keys and object versions with safe prefix checks and URL deco
   assert.equal(listed.ok, true);
   assert.deepEqual(listed.keys, ["people/p-1/chat export.txt"]);
 
+  const missingTruncationFlag = await listStoredObjects({
+    env, prefix: "people/p-1/",
+    fetchImpl: async () => new Response("<ListBucketResult></ListBucketResult>", { status: 200 }),
+    now: NOW,
+  });
+  assert.deepEqual(missingTruncationFlag, {
+    ok: false, errorCode: "storage_object_listing_invalid",
+  });
+
+  const missingPaginationToken = await listStoredObjects({
+    env, prefix: "people/p-1/",
+    fetchImpl: async () => new Response(
+      "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>",
+      { status: 200 },
+    ),
+    now: NOW,
+  });
+  assert.deepEqual(missingPaginationToken, {
+    ok: false, errorCode: "storage_object_listing_invalid",
+  });
+
   const versionXml = '<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>' +
     '<Version><Key>people%2Fp-1%2Fa.txt</Key><VersionId>v1</VersionId><IsLatest>true</IsLatest></Version>' +
     '<DeleteMarker><Key>people%2Fp-1%2Fb.txt</Key><VersionId>d1</VersionId><IsLatest>true</IsLatest></DeleteMarker>' +
@@ -314,6 +335,27 @@ test("lists Tigris keys and object versions with safe prefix checks and URL deco
     ["version", "people/p-1/a.txt", "v1"],
     ["delete_marker", "people/p-1/b.txt", "d1"],
   ]);
+
+  const incompleteVersions = await listStoredObjectVersions({
+    env, prefix: "people/p-1/",
+    fetchImpl: async () => new Response("<ListVersionsResult></ListVersionsResult>", { status: 200 }),
+    now: NOW,
+  });
+  assert.deepEqual(incompleteVersions, {
+    ok: false, errorCode: "storage_version_listing_invalid",
+  });
+
+  const incompleteVersionPage = await listStoredObjectVersions({
+    env, prefix: "people/p-1/",
+    fetchImpl: async () => new Response(
+      "<ListVersionsResult><IsTruncated>true</IsTruncated></ListVersionsResult>",
+      { status: 200 },
+    ),
+    now: NOW,
+  });
+  assert.deepEqual(incompleteVersionPage, {
+    ok: false, errorCode: "storage_version_listing_invalid",
+  });
 });
 
 test("Tigris version delete and Soft Delete purge sign versionId and extension header", async () => {
