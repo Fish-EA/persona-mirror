@@ -95,7 +95,9 @@ function parseStorageError(xml) {
 
 function isSoftDeleteUnavailable(error) {
   const value = (String(error?.code || "") + " " + String(error?.message || "")).toLowerCase();
-  return /soft.?delete/.test(value) && /(not enabled|disabled|not supported)/.test(value);
+  const compact = value.replace(/[^a-z]/g, "");
+  return compact.includes("softdelete") &&
+    (compact.includes("notenabled") || compact.includes("disabled") || compact.includes("notsupported"));
 }
 
 async function signedBucketRequest({
