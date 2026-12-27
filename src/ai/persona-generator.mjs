@@ -124,10 +124,12 @@ async function readProviderResponse(response) {
   }
 }
 
-async function callProvider(config, messages, { fetchImpl, timeoutMs, compat = false }) {
+async function callProvider(config, messages, {
+  fetchImpl, timeoutMs, compat = false, maxOutputTokens = 8192,
+}) {
   const request = engine.buildProviderRequest(config.format, config, messages, {
     temperature: 0.7,
-    maxOutputTokens: 8192,
+    maxOutputTokens,
     compat,
   });
   let response;
@@ -150,7 +152,7 @@ async function callProvider(config, messages, { fetchImpl, timeoutMs, compat = f
   if (!response.ok) {
     const message = engine.extractProviderError(config.format, payload, response.status);
     if (!compat && engine.isUnsupportedParamError(message)) {
-      return callProvider(config, messages, { fetchImpl, timeoutMs, compat: true });
+      return callProvider(config, messages, { fetchImpl, timeoutMs, compat: true, maxOutputTokens });
     }
     throw new PersonaGenerationError("ai_provider_request_failed", 502, {
       upstreamStatus: response.status,
@@ -203,7 +205,9 @@ export async function testPersonaAIConnection({ env, fetchImpl = fetch } = {}) {
   const timeoutMs = Number.isFinite(timeoutValue) && timeoutValue >= 10000
     ? Math.min(60000, Math.floor(timeoutValue))
     : 30000;
-  await callProvider(config, engine.buildTestMessages(), { fetchImpl, timeoutMs });
+  await callProvider(config, engine.buildTestMessages(), {
+    fetchImpl, timeoutMs, maxOutputTokens: 16,
+  });
   return {
     provider: config.format,
     model: config.model,

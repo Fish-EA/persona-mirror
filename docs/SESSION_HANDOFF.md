@@ -469,3 +469,11 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 
 - 公开问卷介绍页说明数据会提交给创建者，且创建者可能将问卷与核验后的聊天证据发送给后台配置的 AI 服务商；同时提示服务商处理/保留规则可能不同。
 - 必选确认框明确同意提交给创建者，并同意创建者为生成最终 Skill 将问卷与其核验的聊天证据发送给后台 AI 服务商处理；未确认前不能开始答题。
+
+
+## 22. AI 服务连接探针（开发分支实现）
+
+- Owner-only `POST /api/admin/ai/test` 复用现有服务端 Secret 与模型配置，发出原版 engine 的通用 `OK` 消息，不包含人物、答卷或聊天内容。
+- 响应不返回密钥或模型输出，只返回 provider/model/responseReceived；测试请求 max output tokens 限制为 16，管理员每小时最多 40 次写操作。
+- Owner 生成面板增加 AI 连接测试按钮，未配置密钥时禁用。
+- 当前只有模拟 provider 的单元/Worker 测试；真实 Worker Secret 未设置，未部署，未发生真实服务商调用。

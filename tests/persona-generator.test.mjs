@@ -203,6 +203,7 @@ test("AI connection test sends only the generic OK prompt and never returns prov
     provider: "openai", model: "deepseek-chat", responseReceived: true,
   });
   assert.equal(requestBody.messages.length, 2);
+  assert.equal(requestBody.max_tokens, 16);
   assert.match(requestBody.messages[1].content, /两个大写字母：OK/);
   assert.doesNotMatch(JSON.stringify(requestBody), /阿远|人物|聊天|问卷/);
   assert.doesNotMatch(JSON.stringify(result), /test-only-secret|OK/);

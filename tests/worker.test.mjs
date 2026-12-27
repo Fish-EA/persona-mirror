@@ -2662,6 +2662,7 @@ test("Owner AI connection probe sends only generic text and never returns a key"
     assert.equal(init.headers.Authorization, "Bearer test-only-secret");
     const payload = JSON.parse(init.body);
     assert.equal(payload.messages[1].content, "请只回复两个大写字母：OK");
+    assert.equal(payload.max_tokens, 16);
     assert.doesNotMatch(JSON.stringify(payload), /人物|问卷|聊天|测试人物/);
     return new Response(JSON.stringify({
       choices: [{ message: { content: "OK" } }],
@@ -2719,6 +2720,27 @@ test("AI connection probe requires Owner, same-origin POST, and a configured key
   }), envFor(DB), ownerContext);
   assert.equal(response.status, 403);
   assert.equal((await response.json()).error, "cross_origin_request_blocked");
+});
+
+
+test("AI connection probe is rate-limited before contacting the provider", async () => {
+  const DB = makeDb();
+  DB.state.rateCount = 40;
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error("unexpected_provider_call"); };
+  try {
+    const response = await worker.fetch(new Request("https://dev.example.test/api/admin/ai/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+      body: "{}",
+    }), { ...envFor(DB), SOULPRINT_API_KEY: "test-only-secret" }, ownerContext);
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).error, "write_rate_limit_exceeded");
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("Owner admin bundle includes the unified Skill workflow and safe result controls", () => {

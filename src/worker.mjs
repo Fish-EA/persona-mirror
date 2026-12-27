@@ -2662,6 +2662,9 @@ async function handleAdminAIConnectionTest(request, env, admin, url) {
     return json({ ok: false, error: "unsupported_ai_test_field" }, 400);
   }
   try {
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
     const result = await testPersonaAIConnection({ env });
     return json({ ok: true, ...result });
   } catch (error) {
