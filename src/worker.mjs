@@ -7,6 +7,7 @@ import { uploadAndVerifyObject, deleteStoredObject } from "./storage/object-oper
 import { computeImportRetryDelayMs, createImportLeaseExpiry, isValidImportLeaseToken, IMPORT_RECOVERY_BATCH_SIZE } from "./ingestion/jobs.mjs";
 import { extractImportJob, persistImportJobEvidence, recordImportProcessingFailure } from "./ingestion/processor.mjs";
 import { computeFileDeleteRetryDelayMs, getFileDeleteErrorCode, FILE_DELETE_RECOVERY_BATCH_SIZE } from "./ingestion/deletions.mjs";
+import { processPendingPersonErasure } from "./ingestion/person-erasure.mjs";
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -2003,6 +2004,11 @@ export default {
     const now = Number.isFinite(scheduledAt)
       ? new Date(scheduledAt).toISOString()
       : new Date().toISOString();
+
+    // Give one pending person erasure the Cron slot first. If object deletion
+    // is incomplete or fails, leave the person frozen and retry next invocation.
+    const erasure = await processPendingPersonErasure(env, now);
+    if (erasure.processed && !erasure.complete) return;
 
     await recoverPendingImportFileDeletions(env, now);
     await recoverExpiredImportJobs(env.DB, now);
