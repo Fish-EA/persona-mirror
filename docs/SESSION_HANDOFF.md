@@ -544,7 +544,7 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 ### 已完成
 - Cloudflare Worker Production 环境已存在 `SOULPRINT_API_KEY`，只读 API 核验结果为 binding type `secret_text`；未读取 Secret 内容。
 - Dashboard 创建 Version 22 `47368013-9569-4391-bce7-a597cc6f8288`，Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 以 100% 流量指向它。注释是 `Add secret: SOULPRINT_API_KEY`，仅表示 Secret 更新产生新版本，不是 GitHub branch 代码部署。
-- 开发分支已在 `cloudflare.config.ts` 加入 `SOULPRINT_API_KEY: bindings.secret()`；最新 HEAD 为 `673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6`。
+- Secret binding 配置提交 `673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6` 已在 `cloudflare.config.ts` 加入 `SOULPRINT_API_KEY: bindings.secret()`；随后只进行了交接文档同步。
 - CI run `52059098868` success：163/163 tests、独立 HTML 构建、Worker 构建、Cloudflare deploy dry-run 全部通过；dry-run 没有部署或改变流量。
 - Access 应用 `Persona Mirror - Development Worker` 当前绑定到 Worker 级目标，Owner-only allow。它保护所有路径，不是只保护后台。
 - Account workers.dev 子域已存在，但此 Worker 的 workers.dev 与 Preview 均关闭；当前没有 HTTP 入口，因此尚未运行真实 AI OK 探针。

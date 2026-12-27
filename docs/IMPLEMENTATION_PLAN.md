@@ -399,7 +399,7 @@
 - Dashboard 创建了 Worker Version 22（`47368013-9569-4391-bce7-a597cc6f8288`），当前 Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 指向该版本 100% 流量。版本注释为 `Add secret: SOULPRINT_API_KEY`，属于添加 Secret 后的版本更新，不能视为 GitHub 开发分支代码发布。
 - 现有 Cloudflare Access 应用 `Persona Mirror - Development Worker` 使用 Worker 级目标和 Owner-only allow policy。Worker 级 Access 覆盖整个 Worker 的请求；参与者公开问卷路径不能直接沿用此整站登录保护。
 - Account workers.dev 子域已存在，但该 Worker 的 `workers.dev` 与 Preview URLs 均仍关闭；没有 HTTP 入口、Worker Route 或 Custom Domain。
-- `feature/cloud-foundation` 新 HEAD：`673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6`。新增 `SOULPRINT_API_KEY: bindings.secret()` 声明，未提交密钥值。
+- Secret binding 配置提交：`673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6`，新增 `SOULPRINT_API_KEY: bindings.secret()` 声明，未提交密钥值。随后仅有三份交接文档同步提交。
 - GitHub Actions run `52059098868` completed / success：163 项测试通过，独立 HTML、Worker build 和 `cf deploy --prebuilt --dry-run` 均通过；dry-run 561.91 KiB（gzip 127.12 KiB），明确 no traffic changes。
 - 当前尚未部署该分支代码，尚未执行真实 AI OK 探针；也未启用 workers.dev/Preview、绑定域名、添加路由、改 DNS 或运行真实 Tigris 对象操作。
 

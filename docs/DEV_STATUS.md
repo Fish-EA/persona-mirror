@@ -436,7 +436,7 @@
 
 - 已确认 Cloudflare Production Worker 存在 `SOULPRINT_API_KEY`，binding 类型 `secret_text`。从未读取、记录或回显 Secret 值。
 - Cloudflare Version 22（`47368013-9569-4391-bce7-a597cc6f8288`）和 Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 是 Dashboard 添加 Secret 后生成，版本注释 `Add secret: SOULPRINT_API_KEY`；它不是 feature branch 代码部署。
-- 当前 feature branch HEAD `673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6` 已在 `cloudflare.config.ts` 声明 `SOULPRINT_API_KEY: bindings.secret()`。GitHub Actions `52059098868` success：163/163 tests、HTML build、Worker build、CF deploy dry-run 均通过。
+- Secret binding 配置提交 `673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6` 已在 `cloudflare.config.ts` 声明 `SOULPRINT_API_KEY: bindings.secret()`。GitHub Actions `52059098868` success：163/163 tests、HTML build、Worker build、CF deploy dry-run 均通过。随后只有文档同步提交。
 - Cloudflare Access 目前是 Worker-level Owner-only，能够保护整支 Worker；若开启 workers.dev，公开问卷和提交 API 也会被挡在 Access 后面。worker 的 workers.dev / Preview 仍 disabled，当前没有可调用的 HTTP 测试入口。
 - 目前没有部署 feature branch 代码，没有真实 AI provider 调用；Tigris 仍未做真实 Bucket 只读预检或合成对象验证，正式域名/DNS 仍未变更。
 
