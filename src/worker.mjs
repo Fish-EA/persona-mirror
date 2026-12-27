@@ -20,6 +20,7 @@ const BASE_HEADERS = {
 const PERSON_SELECT = [
   "SELECT p.id, p.display_name AS displayName, p.notes,",
   "p.created_at AS createdAt, p.updated_at AS updatedAt, p.archived_at AS archivedAt,",
+  "p.erasure_status AS erasureStatus, p.erasure_requested_at AS erasureRequestedAt,",
   "(SELECT COUNT(*) FROM persona_profiles pp WHERE pp.person_id = p.id AND pp.archived_at IS NULL) AS profileCount,",
   "(SELECT COUNT(*) FROM evidence_items e WHERE e.person_id = p.id AND e.deleted_at IS NULL) AS evidenceCount,",
   "(SELECT COUNT(*) FROM evidence_items e WHERE e.person_id = p.id AND e.deleted_at IS NULL AND e.verification_state = 'unreviewed') AS unreviewedEvidenceCount,",
@@ -268,9 +269,12 @@ async function handlePerson(request, env, admin, url, personId) {
 
   try {
     const existing = await env.DB.prepare(
-      PERSON_SELECT + " WHERE p.id = ? AND p.archived_at IS NULL LIMIT 1",
+      PERSON_SELECT + " WHERE p.id = ? LIMIT 1",
     ).bind(personId).first();
-    if (!existing) return notFound();
+    if (!existing || existing.archivedAt) return notFound();
+    if (existing.erasureStatus === "pending") {
+      return json({ ok: false, error: "person_erasure_in_progress" }, 409);
+    }
 
     if (!await consumeWriteLimit(env.DB, admin.id)) {
       return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
@@ -281,7 +285,7 @@ async function handlePerson(request, env, admin, url, personId) {
     const now = new Date().toISOString();
     await env.DB.batch([
       env.DB.prepare(
-        "UPDATE people SET display_name = ?, notes = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+        "UPDATE people SET display_name = ?, notes = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active'",
       ).bind(nextName, nextNotes, now, personId),
       env.DB.prepare(
         "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'person.update', 'person', ?, ?, ?)",
@@ -417,7 +421,7 @@ async function handleEvidenceRevision(request, env, admin, url, personId, eviden
       "e.current_revision_number AS currentRevisionNumber,",
       "e.provenance_json AS provenanceJson, e.created_at AS createdAt, e.updated_at AS updatedAt",
       "FROM evidence_items e JOIN people p ON p.id = e.person_id",
-      "WHERE e.person_id = ? AND e.id = ? AND e.deleted_at IS NULL AND p.archived_at IS NULL LIMIT 1",
+      "WHERE e.person_id = ? AND e.id = ? AND e.deleted_at IS NULL AND p.archived_at IS NULL AND p.erasure_status = 'active' LIMIT 1",
     ].join(" ")).bind(personId, evidenceId).first();
 
     if (!row) return notFound();
@@ -680,7 +684,7 @@ async function handlePersonImports(request, env, admin, url, personId) {
 
   try {
     const person = await env.DB.prepare(
-      "SELECT id FROM people WHERE id = ? AND archived_at IS NULL LIMIT 1",
+      "SELECT id FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active' LIMIT 1",
     ).bind(personId).first();
     if (!person) return notFound();
 
@@ -935,7 +939,7 @@ async function claimNextImportJob(DB, adminId, now = new Date().toISOString()) {
   const candidate = await DB.prepare([
     "SELECT j.id",
     "FROM ingestion_jobs j",
-    "JOIN people p ON p.id = j.person_id AND p.archived_at IS NULL",
+    "JOIN people p ON p.id = j.person_id AND p.archived_at IS NULL AND p.erasure_status = 'active'",
     "WHERE j.job_type = 'import' AND j.status = 'queued'",
     "AND j.available_at <= ? AND j.attempts < j.max_attempts",
     "AND EXISTS (SELECT 1 FROM ingestion_file_manifest f",
@@ -956,7 +960,7 @@ async function claimNextImportJob(DB, adminId, now = new Date().toISOString()) {
       "lease_expires_at = ?, lease_token = ?, updated_at = ?, error_code = NULL",
       "WHERE id = ? AND job_type = 'import' AND status = 'queued'",
       "AND available_at <= ? AND attempts < max_attempts",
-      "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ingestion_jobs.person_id AND p.archived_at IS NULL)",
+      "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ingestion_jobs.person_id AND p.archived_at IS NULL AND p.erasure_status = 'active')",
       "AND EXISTS (SELECT 1 FROM ingestion_file_manifest f WHERE f.job_id = ingestion_jobs.id AND f.deleted_at IS NULL)",
       "AND NOT EXISTS (SELECT 1 FROM ingestion_file_manifest f WHERE f.job_id = ingestion_jobs.id",
       "AND f.deleted_at IS NULL AND f.upload_status != 'uploaded')",
@@ -1058,9 +1062,12 @@ async function handlePersonImportJobAction(request, env, admin, url, personId, j
 
   try {
     const person = await env.DB.prepare(
-      "SELECT id FROM people WHERE id = ? LIMIT 1",
+      "SELECT id, erasure_status AS erasureStatus FROM people WHERE id = ? LIMIT 1",
     ).bind(personId).first();
     if (!person) return notFound();
+    if (person.erasureStatus === "pending") {
+      return json({ ok: false, error: "person_erasure_in_progress" }, 409);
+    }
 
     const now = new Date().toISOString();
     if (action === "heartbeat") {
@@ -1388,6 +1395,7 @@ async function recoverPendingImportFileDeletions(env, now = new Date().toISOStri
     "storage_object_id AS storageObjectId, delete_attempts AS deleteAttempts",
     "FROM ingestion_file_manifest",
     "WHERE deletion_status = 'pending' AND deleted_at IS NOT NULL",
+    "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ingestion_file_manifest.person_id AND p.erasure_status = 'active')",
     "AND (delete_available_at IS NULL OR delete_available_at <= ?)",
     "ORDER BY delete_available_at, deleted_at, id LIMIT ?",
   ].join(" ")).bind(now, FILE_DELETE_RECOVERY_BATCH_SIZE).all();
@@ -1427,7 +1435,7 @@ async function handlePersonImportFileDelete(request, env, admin, url, personId, 
       "f.deletion_status AS deletionStatus, f.delete_attempts AS deleteAttempts,",
       "f.delete_available_at AS deleteAvailableAt, f.deleted_at AS deletedAt, j.status AS jobStatus",
       "FROM ingestion_file_manifest f",
-      "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
+      "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL AND p.erasure_status = 'active'",
       "JOIN ingestion_jobs j ON j.id = f.job_id AND j.person_id = f.person_id",
       "WHERE f.id = ? AND f.person_id = ? LIMIT 1",
     ].join(" ")).bind(fileId, personId).first();
@@ -1563,7 +1571,7 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       "f.size_bytes AS sizeBytes, f.sha256, f.object_key AS objectKey,",
       "f.upload_status AS uploadStatus, f.deletion_status AS deletionStatus",
       "FROM ingestion_file_manifest f",
-      "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL",
+      "JOIN people p ON p.id = f.person_id AND p.archived_at IS NULL AND p.erasure_status = 'active'",
       "JOIN ingestion_jobs j ON j.id = f.job_id AND j.status NOT IN ('cancelled')",
       "WHERE f.id = ? AND f.person_id = ? AND f.deleted_at IS NULL",
       "AND f.deletion_status = 'active' LIMIT 1",
@@ -1733,6 +1741,77 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
   }
 }
 
+async function handlePersonEraseRequest(request, env, admin, url, personId) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+  if (admin.role !== "owner") {
+    return json({ ok: false, error: "owner_required" }, 403);
+  }
+
+  const body = await readJsonBody(request, 4096);
+  if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+  if (Object.keys(body.value).length !== 1 ||
+      body.value.confirmation !== "ERASE_PERSON_DATA") {
+    return json({ ok: false, error: "explicit_erasure_confirmation_required" }, 400);
+  }
+
+  try {
+    const existing = await env.DB.prepare(
+      "SELECT id, erasure_status AS erasureStatus FROM people WHERE id = ? LIMIT 1",
+    ).bind(personId).first();
+    if (!existing) return notFound();
+    if (existing.erasureStatus === "pending") {
+      return json({ ok: true, alreadyRequested: true, erasureStatus: "pending", deletionComplete: false }, 202);
+    }
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const now = new Date().toISOString();
+    const batch = await env.DB.batch([
+      env.DB.prepare([
+        "UPDATE people SET erasure_status = 'pending', erasure_requested_at = ?, updated_at = ?",
+        "WHERE id = ? AND erasure_status = 'active'",
+      ].join(" ")).bind(now, now, personId),
+      env.DB.prepare([
+        "UPDATE ingestion_jobs",
+        "SET status = 'cancelled', cancelled_at = ?, completed_at = ?, updated_at = ?,",
+        "started_at = NULL, lease_expires_at = NULL, lease_token = NULL",
+        "WHERE person_id = ? AND status IN ('queued','running')",
+      ].join(" ")).bind(now, now, now, personId),
+      env.DB.prepare(
+        "UPDATE share_links SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL",
+      ).bind(now, personId),
+    ]);
+
+    if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+      const current = await env.DB.prepare(
+        "SELECT erasure_status AS erasureStatus FROM people WHERE id = ? LIMIT 1",
+      ).bind(personId).first();
+      if (current?.erasureStatus === "pending") {
+        return json({ ok: true, alreadyRequested: true, erasureStatus: "pending", deletionComplete: false }, 202);
+      }
+      return notFound();
+    }
+
+    return json({
+      ok: true,
+      erasureStatus: "pending",
+      writesFrozen: true,
+      queuedAndRunningJobsCancelled: true,
+      shareLinksRevoked: true,
+      deletionComplete: false,
+      message: "人物资料已冻结；对象存储版本与 D1 关联数据尚未清理。",
+    }, 202);
+  } catch {
+    return json({ ok: false, error: "person_erasure_freeze_failed" }, 503);
+  }
+}
+
 async function handlePersonArchive(request, env, admin, url, personId, action) {
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
@@ -1745,6 +1824,9 @@ async function handlePersonArchive(request, env, admin, url, personId, action) {
     const existing = await env.DB.prepare(PERSON_SELECT + " WHERE p.id = ? LIMIT 1")
       .bind(personId).first();
     if (!existing) return notFound();
+    if (existing.erasureStatus === "pending") {
+      return json({ ok: false, error: "person_erasure_in_progress" }, 409);
+    }
 
     const restoring = action === "restore";
     if (restoring && !existing.archivedAt) {
@@ -1761,10 +1843,10 @@ async function handlePersonArchive(request, env, admin, url, personId, action) {
     const now = new Date().toISOString();
     const update = restoring
       ? env.DB.prepare(
-        "UPDATE people SET archived_at = NULL, updated_at = ? WHERE id = ? AND archived_at IS NOT NULL",
+        "UPDATE people SET archived_at = NULL, updated_at = ? WHERE id = ? AND archived_at IS NOT NULL AND erasure_status = 'active'",
       ).bind(now, personId)
       : env.DB.prepare(
-        "UPDATE people SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+        "UPDATE people SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active'",
       ).bind(now, now, personId);
     const audit = env.DB.prepare(
       "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, ?, 'person', ?, ?, ?)",
@@ -1877,6 +1959,11 @@ async function handleAdmin(request, env, ctx, url) {
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "imports") {
     return handlePersonImports(request, env, admin, url, segments[4]);
+  }
+
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "erase") {
+    return handlePersonEraseRequest(request, env, admin, url, segments[4]);
   }
 
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
