@@ -307,9 +307,8 @@
 - 本次仅提交代码与文档：没有 apply migration 0006、部署 Worker、向真实 Tigris 发请求、删除真实对象或人物资料，也没有改 DNS / 路由。声音采样相关文件仍未修改。
 
 
-## 9. 最新分支与 CI 复核（2026-12-27）
+## 9. 最新运行时代码与 CI 复核（2026-12-27）
 
-- 当前 `feature/cloud-foundation` HEAD：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`。
-- GitHub Actions run `52035474973` 对应该 HEAD，completed / success；日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。
+- 最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；GitHub Actions run `52035474973` completed / success，日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。其后的提交仅更新文档，没有更改运行时代码。
 - 这轮检查未发现 Worker / 迁移 / 存储核心代码被误改；最近代码变更集中在管理资源、Worker 管理页断言与进度文档。
 - CI 对管理 UI 的检查是脚本内容断言、JavaScript 语法解析和 HTML/CSS 结构断言；没有真实浏览器交互测试，也没有真实 Tigris / D1 / Worker 部署验证。
