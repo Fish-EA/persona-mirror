@@ -2038,6 +2038,8 @@ test("public share page uses same-origin assets and blocks indexing, framing, an
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.match(page.headers.get("content-security-policy"), /style-src 'self' 'unsafe-inline'/);
+  assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
   assert.equal(page.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.equal(page.headers.get("referrer-policy"), "no-referrer");
   const html = await page.text();
