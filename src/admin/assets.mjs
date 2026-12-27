@@ -137,6 +137,16 @@ export const ADMIN_HTML = String.raw`<!doctype html>
         <div id="evidence-list" class="evidence-list" aria-live="polite" aria-busy="false"></div>
         <button class="button light evidence-load-more" id="evidence-load-more" type="button" hidden>加载更多证据</button>
       </section>
+      <section class="erase-section" id="erase-section" hidden>
+        <div class="section-title">
+          <div><h3>彻底清除人物资料</h3><p class="section-hint">这会不可逆地清除该人物的活动资料、原始文件及对象版本、证据、人格修订、问卷、分享和相关审计记录。备份、平台日志及第三方副本仍受各自保留规则约束。</p></div>
+        </div>
+        <p class="erase-status" id="erase-status" role="status" aria-live="polite">尚未申请清理。</p>
+        <div class="erase-actions">
+          <button class="button danger-quiet" id="erase-button" type="button">申请彻底清除</button>
+          <button class="button light" id="erase-check-button" type="button" hidden>刷新清理状态</button>
+        </div>
+      </section>
       <div class="dialog-actions split-actions"><button class="button danger-quiet" id="archive-button" type="button">归档人物</button><div><button class="button light" type="button" data-close="detail-dialog">关闭</button><button class="button primary" type="submit" id="save-button">保存修改</button></div></div>
     </form>
   </dialog>
@@ -367,6 +377,14 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .evidence-edit-form .field input, .evidence-edit-form .field textarea, .evidence-edit-form .field select { font-size: 11px; }
 .evidence-edit-help { margin: 2px 0 10px; color: #899187; font-size: 10px; line-height: 1.6; }
 .evidence-edit-form .dialog-actions { padding-top: 4px; }
+.erase-section { margin: 22px 0 4px; padding: 16px 14px; border: 1px solid #f0dfdc; border-radius: 8px; background: #fffaf9; }
+.erase-section .section-title { margin-bottom: 9px; }
+.erase-section .section-title h3 { color: #8f463e; }
+.erase-status { margin: 0 0 10px; color: #777e73; font-size: 10px; line-height: 1.7; }
+.erase-status.pending { color: #8f5b39; }
+.erase-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.erase-actions .button:disabled { cursor: not-allowed; opacity: .5; }
+.tag.erasure-pending { color: #8b5c35; background: #f8efe3; }
 .split-actions { justify-content: space-between; align-items: center; border-top: 1px solid #efeee9; margin-top: 18px; padding-top: 16px; }
 .split-actions > div { display: flex; gap: 8px; }
 .button.danger-quiet { background: #fff; border-color: #f0e2df; color: var(--red); }
@@ -443,7 +461,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false };
+  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -475,6 +493,10 @@ export const ADMIN_JS = String.raw`(() => {
       person_is_already_archived: "该档案已经归档。",
       person_is_not_archived: "该档案当前并未归档。",
       not_found: "档案不存在，可能已被移除。",
+      owner_required: "只有 Owner 可以申请彻底清除人物资料。",
+      explicit_erasure_confirmation_required: "确认信息不正确，未提交彻底清理申请。",
+      person_erasure_in_progress: "该人物已经冻结，正在等待后台完成彻底清理。",
+      person_erasure_freeze_failed: "清理申请登记失败；系统未能确认人物已被冻结。请刷新后检查状态，再决定是否重试。",
       evidence_change_reason_must_be_2_to_500_characters: "请填写 2–500 个字符的修改或核验理由。",
       evidence_text_changes_require_corrected_state: "修改内容后，请将核验状态设为“已校正”。",
       invalid_evidence_state_transition: "当前核验状态不允许这样流转，请刷新后检查。",
@@ -573,6 +595,8 @@ export const ADMIN_JS = String.raw`(() => {
       const nameLine = element("div", "person-name-line");
       nameLine.append(element("span", "person-name", person.displayName));
       if (archived) nameLine.append(element("span", "tag archived", "已归档"));
+      const erasing = person.erasureStatus === "pending";
+      if (erasing) nameLine.append(element("span", "tag erasure-pending", "彻底清理中"));
       main.append(nameLine);
       main.append(element("div", "person-note", person.notes || "暂无备注 · 最近更新 " + formatDate(person.updatedAt)));
       main.addEventListener("click", () => openPerson(person.id));
@@ -589,7 +613,7 @@ export const ADMIN_JS = String.raw`(() => {
       row.append(meta);
 
       const actions = element("div", "person-actions");
-      if (archived) {
+      if (archived && !erasing) {
         const restore = element("button", "row-button", "恢复");
         restore.type = "button";
         restore.addEventListener("click", () => restorePerson(person.id));
