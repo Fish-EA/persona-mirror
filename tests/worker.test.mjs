@@ -53,7 +53,8 @@ function makeDb() {
               if (item.job_type !== "import" || item.status !== "queued" ||
                   (item.available_at && item.available_at > params[0]) ||
                   Number(item.attempts || 0) >= Number(item.max_attempts || 3)) return false;
-              const person = state.people.find((candidate) => candidate.id === item.person_id && !candidate.archived_at);
+              const person = state.people.find((candidate) => candidate.id === item.person_id && !candidate.archived_at &&
+                (candidate.erasure_status || "active") === "active");
               const files = state.importFiles.filter((file) => file.job_id === item.id && !file.deleted_at);
               return !!person && files.length > 0 && files.every((file) => file.upload_status === "uploaded");
             });
@@ -92,7 +93,8 @@ function makeDb() {
           }
           if (sql.includes("f.delete_available_at AS deleteAvailableAt") && sql.includes("FROM ingestion_file_manifest f")) {
             const row = state.importFiles.find((item) => item.id === params[0] && item.person_id === params[1]);
-            const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
+            const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at &&
+              (item.erasure_status || "active") === "active");
             const job = row && state.importJobs.find((item) => item.id === row.job_id);
             return row && person && job ? {
               id: row.id, jobId: row.job_id, objectKey: row.object_key,
@@ -113,7 +115,8 @@ function makeDb() {
             const row = state.importFiles.find((item) =>
               item.id === params[0] && item.person_id === params[1] && !item.deleted_at
             );
-            const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
+            const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at &&
+              (item.erasure_status || "active") === "active");
             const job = row && state.importJobs.find((item) => item.id === row.job_id && item.status !== "cancelled");
             return row && person && job ? {
               id: row.id, personId: row.person_id, jobId: row.job_id,
@@ -127,7 +130,8 @@ function makeDb() {
             return row ? { id: row.id } : null;
           }
           if (sql.includes("SELECT id FROM people WHERE id = ? AND archived_at IS NULL")) {
-            const row = state.people.find((item) => item.id === params[0] && !item.archived_at);
+            const row = state.people.find((item) => item.id === params[0] && !item.archived_at &&
+              (item.erasure_status || "active") === "active");
             return row ? { id: row.id } : null;
           }
           if (sql.includes("FROM ingestion_jobs") && sql.includes("idempotency_key = ?")) {
@@ -447,7 +451,8 @@ function makeDb() {
               row = state.importJobs.find((item) => item.id === params[4] && item.status === "queued" &&
                 item.available_at <= params[5] && item.attempts < item.max_attempts);
               const files = state.importFiles.filter((file) => file.job_id === params[4] && !file.deleted_at);
-              const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
+              const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at &&
+              (item.erasure_status || "active") === "active");
               if (row && person && files.length && files.every((file) => file.upload_status === "uploaded")) {
                 row.status = "running"; row.attempts += 1; row.started_at = params[0];
                 row.lease_expires_at = params[1]; row.lease_token = params[2]; row.updated_at = params[3];
