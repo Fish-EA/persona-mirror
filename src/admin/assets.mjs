@@ -1429,6 +1429,45 @@ export const ADMIN_JS = String.raw`(() => {
     }
   }
 
+  async function erasePerson() {
+    if (!state.isOwner || !state.activePerson || state.erasureSubmitting || state.activePerson.erasureStatus === "pending") return;
+    const person = state.activePerson;
+    const warning = "即将不可逆地清除「" + person.displayName + "」的活动资料：包括原始文件及对象版本、证据及修订、人格档案及修订、问卷提交、分享链接、导入任务/事件和相关审计记录。系统只保留不含人物身份的全局计数。备份、平台日志和第三方副本可能仍按各自规则保留。" +
+      "\n\n清理会先冻结写入，再由后台分批处理；未完成前人物会保持冻结。确定继续吗？";
+    if (!window.confirm(warning)) return;
+    const typed = window.prompt("这是不可逆操作。请原样输入 ERASE_PERSON_DATA 以继续：", "");
+    if (typed !== "ERASE_PERSON_DATA") {
+      toast("确认文字不匹配，未提交清理申请。", true);
+      return;
+    }
+
+    state.erasureSubmitting = true;
+    const button = $("#erase-button");
+    button.disabled = true;
+    button.textContent = "正在登记申请…";
+    try {
+      const result = await api(
+        "/api/admin/people/" + encodeURIComponent(person.id) + "/erase",
+        { method: "POST", body: { confirmation: "ERASE_PERSON_DATA" } },
+      );
+      if (state.activePerson?.id === person.id) {
+        state.activePerson.erasureStatus = result.erasureStatus || "pending";
+        renderErasureStatus(state.activePerson);
+      }
+      toast(result.alreadyRequested
+        ? "该人物已有清理申请，仍在后台处理中。"
+        : "清理申请已登记。人物已冻结，但彻底清理尚未完成。");
+      await refreshErasureStatus();
+      await loadPeople();
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.erasureSubmitting = false;
+      button.disabled = false;
+      button.textContent = "申请彻底清除";
+    }
+  }
+
   async function restorePerson(id) {
     try {
       await api("/api/admin/people/" + encodeURIComponent(id) + "/restore", { method: "POST" });
