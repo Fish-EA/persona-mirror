@@ -336,7 +336,7 @@
         .replace(/[<>]/g, function (char) { return char === "<" ? "＜" : "＞"; })
         .slice(0, maxLength);
     };
-    const targetSpeaker = escapeEvidence(cleanString(opts.targetSpeaker).replace(/[\\r\\n\\t]+/g, " "), 120);
+    const targetSpeaker = escapeEvidence(cleanString(opts.targetSpeaker).replace(/[\r\n\t]+/g, " "), 120);
     const evidence = Array.isArray(opts.evidence) ? opts.evidence.slice(0, 80) : [];
     const evidenceText = evidence.map(function (item, index) {
       const speaker = escapeEvidence(item && item.speaker, 120);

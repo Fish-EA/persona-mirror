@@ -99,12 +99,12 @@ export function buildUnifiedGenerationMessages({
   portraitStyle = "faithful",
 }) {
   const safeEvidence = (Array.isArray(evidence) ? evidence : []).slice(0, 80).map((item) => ({
-    speaker: redactSensitiveText(item.speaker).replace(/[\\r\\n\\t]+/g, " ").slice(0, 120),
+    speaker: redactSensitiveText(item.speaker).replace(/[\r\n\t]+/g, " ").slice(0, 120),
     occurredAt: item.occurredAt || null,
     excerpt: redactSensitiveText(item.excerpt).slice(0, 2400),
   }));
   const safeAnswers = redactAnswerValue(answers || {});
-  const safeTargetSpeaker = redactSensitiveText(targetSpeaker).replace(/[\\r\\n\\t]+/g, " ").slice(0, 120);
+  const safeTargetSpeaker = redactSensitiveText(targetSpeaker).replace(/[\r\n\t]+/g, " ").slice(0, 120);
   return engine.buildGenerationMessages(mode, safeAnswers, {
     portrait: portraitStyle,
     targetSpeaker: safeTargetSpeaker,
