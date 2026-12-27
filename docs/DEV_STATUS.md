@@ -509,3 +509,13 @@ npx cf deploy --prebuilt
 - GitHub Actions 将只在 push 到 `feature/cloud-foundation` 且部署相关源码/配置变化时执行部署步骤。Secret 只注入最后的部署步骤；PR、main 和其他分支不部署。
 - Owner 需要在 Cloudflare 创建只授予该 Account 的 `Workers Scripts Write` API Token，并在 GitHub 仓库 Settings → Secrets and variables → Actions 中保存为 `CLOUDFLARE_API_TOKEN`。不要把 Token 或 DeepSeek API Key 粘贴到聊天，也不要提交到仓库。
 - Token 未配置时，CI 和构建照常运行，部署步骤安全跳过。Owner 添加 Secret 后告知下一轮；再触发一次 feature branch 的部署相关提交即可开始部署。
+
+
+## GitHub Actions 开发 Worker 自动部署就绪（2026-12-27）
+
+- 当前开发分支 HEAD 已加入 `scripts/deploy-cloudflare-worker.mjs` 和 CI 专用部署步骤；仅 push 到 `feature/cloud-foundation` 且所有测试/构建/dry-run 通过后才部署。文档-only push 也会重部署相同代码；`main`、PR、其他分支不部署。
+- 部署脚本从 CI 本地 Build Output 上传 Worker Version，使用 `keep_bindings: ["secret_text"]` 保留 9 个 Cloudflare Secret 的既有值，不读取、不上传密钥内容；只显式配置原 D1 UUID，并在切流前检查 9 个 Secret 名称/类型、D1、5 分钟 Cron、workers.dev on、Preview off。
+- 100% 流量切换只在新 Version 的 D1/Secret bindings 验收通过之后发生。失败时不创建新流量 Deployment。
+- 只需 Owner 创建 Cloudflare 自定义 API Token，权限仅 Account → Workers Scripts → Write，Account Resources 限定到本项目 Cloudflare Account；并在 GitHub 仓库 Actions Repository Secrets 添加 `CLOUDFLARE_API_TOKEN`。Token 绝不能发到聊天或提交到仓库。
+- Token 尚未创建/保存；因此自动化当前只完成 CI 验证，未执行真实上传或部署。旧 Worker Version 22 仍保持 100% 流量。Owner 完成 GitHub Secret 配置并告知后，再触发一次新开发分支提交。
+- 操作指南：`docs/GITHUB_ACTIONS_DEV_DEPLOY.md`。正式域名、DNS、Preview、Access policy 和参与者公共入口均保持未改动。
