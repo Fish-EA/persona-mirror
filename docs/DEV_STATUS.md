@@ -184,3 +184,29 @@
 - 发现参与者设备数据不在云端：问卷答案存在 localStorage、生成结果存在 sessionStorage、声音 Blob 存在 IndexedDB；ATiLink 还会在其本地安装目录保存导出的声音 ZIP。未来分享链接流程中，答卷会发送给项目后台选定的 AI 服务商，而不是答题者自己选择的服务商；独立 SOULPRINT 的本地模式仍可由使用者自行配置。项目不能把删除 D1/Tigris 宣称为删除 AI 服务商侧副本。
 - 当前浏览器声音库没有可靠的逐人物隔离 ID；只能清空整库，尚不能安全地按单个人物选择性清理。后续需要本地清理入口和清晰提示。
 - 当前阶段仍为只读盘点：没有创建 migration 0006，没有修改 D1 或 Worker，没有执行 Tigris 网络请求或清理人物数据。
+
+
+## 人物级彻底清理实施进度（2026-12-27）
+
+### 已提交到开发分支（尚未部署）
+
+- 新增 `migrations/0006_person_erasure_freeze.sql`：为 `people` 增加 `erasure_status`（active / pending）和请求时间；为人物关联写入添加数据库级冻结触发器；将 persona / evidence 修订、文件 manifest、任务事件、文件事件和 audit_log 的原有删除保护改为“只有关联人物处于 pending 时才允许删除”。普通状态仍禁止删除。
+- `src/worker.mjs` 新增 `POST /api/admin/people/:personId/erase`：仅 Owner 可调用，必须同源，并需显式确认字符串 `ERASE_PERSON_DATA`。成功后只标记 pending、取消 queued/running 的导入租约并撤销现有分享链接；响应明确说明 `deletionComplete=false`。
+- 人物 PATCH / archive / restore、人物导入 manifest 创建、文件上传/单文件删除、导入 job 生命周期接口、Cron 租约恢复与任务领取，都已加入 pending 检查；数据库触发器是处理请求并发写入的最后保护层。
+- 测试补充 Owner-only、确认值、Origin、幂等、取消任务、撤销分享、他人人物隔离及冻结后修改拒绝。
+- 当前代码提交基线：`9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e`；GitHub Actions run `52031048476` 为 success，`npm test` 与独立 HTML build 均通过。
+
+### 尚未完成 / 不应对外宣称可擦除
+
+- Migration 0006 **尚未应用**到 D1；真实 Worker 仍是 Version 21，尚未部署本轮分支代码。
+- 尚未实现按人物前缀列举 Tigris 对象、分页遍历版本 / delete markers、Soft Delete purge 或处理对象孤儿。
+- 尚未实现可恢复的 D1 人物级删除事务；数据库触发器目前只是为后续删除建立受控边界。
+- Migration 0006 尚未在隔离 SQLite/D1 环境做真实触发器行为验证；现有 CI 测试主要验证 Worker API 逻辑，不等于迁移在真实 D1 已成功。
+- 尚未加入管理 UI 的确认按钮 / pending 状态 / 清理结果提示；当前只有受保护 API。
+- ATiLink / AI 供应商端留存、浏览器本地数据和 D1 Time Travel 恢复策略仍未完成专项方案。
+- 按用户要求，声音采样室、录音数据、IndexedDB、ZIP 导出和 ATiLink 声音包本阶段保持现状，不做变更。
+
+### 发布轮次估算
+
+- 针对**人物级彻底清理机制本身**，当前估算仍需约 3–5 轮：Tigris 完整对象 / 版本删除；D1 原子清理与失败续跑；Owner 管理 UI；隔离迁移/并发/失败测试；最后发布前复核。
+- 该估算不代表整套 Cloudflare 网站版已接近公开发布。网站版分享链接、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍是独立里程碑。
