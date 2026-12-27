@@ -1,6 +1,6 @@
 # 人物资料彻底清理政策与实现设计
 
-状态：**政策 A 已确认；人物级清理主体代码（migration 0006、Worker 冻结与 Cron、Tigris 对象/版本清理、D1 原子擦除）及 Owner 管理界面已提交到 `feature/cloud-foundation`，最新 CI 通过。真实 D1 尚未应用 0006，Worker 仍 Version 21，真实 Tigris 尚未联调，因此还不能对真实人物执行清理。**
+状态：**政策 A 已确认；人物级清理主体代码（migration 0006、Worker 冻结与 Cron、Tigris 对象/版本清理、D1 原子擦除）及 Owner 管理界面已提交到 `feature/cloud-foundation`，代码验证 CI 通过。最近文档同步的 CI 也通过。真实 D1 尚未应用 0006，Worker 仍 Version 21，真实 Tigris 尚未联调，因此还不能对真实人物执行清理。
 
 适用仓库：`Fish-EA/persona-mirror`  
 适用开发分支：`feature/cloud-foundation`  
@@ -311,4 +311,5 @@
 
 - 最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；GitHub Actions run `52035474973` completed / success，日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。其后的提交仅更新文档，没有更改运行时代码。
 - 这轮检查未发现 Worker / 迁移 / 存储核心代码被误改；最近代码变更集中在管理资源、Worker 管理页断言与进度文档。
+- 最近文档同步 HEAD `a7378ef7b0cd520f93e373ec5d06675969678d5c` 的 Actions run `52035639501` completed / success，120/120 tests pass，独立 HTML build success。
 - CI 对管理 UI 的检查是脚本内容断言、JavaScript 语法解析和 HTML/CSS 结构断言；没有真实浏览器交互测试，也没有真实 Tigris / D1 / Worker 部署验证。
