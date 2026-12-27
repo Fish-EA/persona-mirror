@@ -9,6 +9,7 @@ function makeDb({
   pendingPersonId = "person-test",
   finalDeleteChanges = 1,
   activeOperationCount = 0,
+  objectKeys = [],
 } = {}) {
   const state = { batches: [], firstCalls: 0 };
   return {
@@ -32,6 +33,12 @@ function makeDb({
             return { activeCount: activeOperationCount };
           }
           return null;
+        },
+        async all() {
+          if (sql.includes("SELECT object_key AS objectKey FROM storage_objects")) {
+            return { results: objectKeys.map((objectKey) => ({ objectKey })) };
+          }
+          return { results: [] };
         },
       };
       return statement;
@@ -118,6 +125,21 @@ test("pending erasure completes storage first and then finalizes D1 once", async
   assert.deepEqual(result, { processed: true, complete: true, erasedObjectCount: 3 });
   assert.equal(DB.state.batches.length, 1);
   assert.equal(DB.state.batches[0].at(-1).sql, "DELETE FROM people WHERE id = ? AND erasure_status = 'pending'");
+});
+
+test("erasure refuses to delete D1 metadata when a referenced object key escapes the person prefix", async () => {
+  const DB = makeDb({ objectKeys: ["legacy/random-key.bin"] });
+  let eraseCalls = 0;
+  const result = await processPendingPersonErasure({ DB }, "2026-12-27T10:00:00.000Z", {
+    eraseObjects: async () => { eraseCalls += 1; return { ok: true, complete: true }; },
+  });
+  assert.deepEqual(result, {
+    processed: true,
+    complete: false,
+    errorCode: "storage_object_key_outside_person_prefix_requires_review",
+  });
+  assert.equal(eraseCalls, 0);
+  assert.equal(DB.state.batches.length, 0);
 });
 
 test("storage failure keeps the person pending and exposes only a safe error code", async () => {
