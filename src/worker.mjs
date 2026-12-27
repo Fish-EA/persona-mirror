@@ -12,7 +12,7 @@ import { getSurveyChapters, getSurveyQuestions, QUESTION_BANK_VERSION } from "./
 import { SHARE_HTML, SHARE_CSS, SHARE_APP_JS } from "./share/assets.mjs";
 import { countSurveyAnswers } from "./share/question-bank.mjs";
 import {
-  PersonaGenerationError, generatePersonaResult, personaAIStatus, validateSurveyForGeneration,
+  PersonaGenerationError, generatePersonaResult, personaAIStatus, testPersonaAIConnection, validateSurveyForGeneration,
 } from "./ai/persona-generator.mjs";
 
 // Tigris PUT requests are aborted after 15 minutes; the extra margin lets
@@ -2647,6 +2647,31 @@ async function handlePersonErasureDiagnostics(request, env, admin) {
   }
 }
 
+
+async function handleAdminAIConnectionTest(request, env, admin, url) {
+  if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  }
+  if (!isSameOriginMutation(request, url)) {
+    return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  }
+  const parsed = await readJsonBody(request, 1024);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+  if (Object.keys(parsed.value).length) {
+    return json({ ok: false, error: "unsupported_ai_test_field" }, 400);
+  }
+  try {
+    const result = await testPersonaAIConnection({ env });
+    return json({ ok: true, ...result });
+  } catch (error) {
+    if (error instanceof PersonaGenerationError) {
+      return json({ ok: false, error: error.code, ...(error.details || {}) }, error.status);
+    }
+    return json({ ok: false, error: "ai_connection_test_unavailable" }, 503);
+  }
+}
+
 async function handleAdmin(request, env, ctx, url) {
   // Cloudflare Access authentication and an application-level exact email
   // allowlist are both required. No management route is available by default.
@@ -2659,6 +2684,9 @@ async function handleAdmin(request, env, ctx, url) {
 
   if (path === "/api/admin/me" && request.method === "GET") {
     return json({ ok: true, admin });
+  }
+  if (path === "/api/admin/ai/test") {
+    return handleAdminAIConnectionTest(request, env, admin, url);
   }
   if (path === "/api/admin/person-erasure/diagnostics") {
     return handlePersonErasureDiagnostics(request, env, admin);

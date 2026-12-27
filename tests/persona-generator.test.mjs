@@ -183,3 +183,43 @@ test("questionnaire free text, speaker labels, and generated outputs are privacy
   assert.doesNotMatch(generated.result.tagline, /me@example.com/);
   assert.doesNotMatch(generated.result.voice_samples[0], /sk-abcdefghijklmnop123456/);
 });
+
+
+test("AI connection test sends only the generic OK prompt and never returns provider content", async () => {
+  const { testPersonaAIConnection } = await import("../src/ai/persona-generator.mjs");
+  let requestBody;
+  const result = await testPersonaAIConnection({
+    env: { SOULPRINT_API_KEY: "test-only-secret" },
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://api.deepseek.com/v1/chat/completions");
+      assert.equal(init.headers.Authorization, "Bearer test-only-secret");
+      requestBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "OK" } }],
+      }), { status: 200 }),
+    },
+  });
+  assert.deepEqual(result, {
+    provider: "openai", model: "deepseek-chat", responseReceived: true,
+  });
+  assert.equal(requestBody.messages.length, 2);
+  assert.match(requestBody.messages[1].content, /两个大写字母：OK/);
+  assert.doesNotMatch(JSON.stringify(requestBody), /阿远|人物|聊天|问卷/);
+  assert.doesNotMatch(JSON.stringify(result), /test-only-secret|OK/);
+});
+
+test("AI connection test refuses missing keys and redacts provider failures", async () => {
+  const { testPersonaAIConnection } = await import("../src/ai/persona-generator.mjs");
+  await assert.rejects(testPersonaAIConnection({ env: {} }),
+    (error) => error.code === "ai_not_configured");
+  await assert.rejects(testPersonaAIConnection({
+    env: { SOULPRINT_API_KEY: "test-only-secret" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: { message: "test-only-secret invalid API key" },
+    }), { status: 401 }),
+  }), (error) => {
+    assert.equal(error.code, "ai_provider_request_failed");
+    assert.doesNotMatch(error.message, /test-only-secret/);
+    return true;
+  });
+});

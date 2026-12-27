@@ -194,3 +194,19 @@ export async function generatePersonaResult({
     model: config.model,
   };
 }
+
+
+export async function testPersonaAIConnection({ env, fetchImpl = fetch } = {}) {
+  const config = resolvePersonaAIConfig(env || {});
+  if (!config) throw new PersonaGenerationError("ai_not_configured", 503);
+  const timeoutValue = Number(env?.SOULPRINT_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(timeoutValue) && timeoutValue >= 10000
+    ? Math.min(60000, Math.floor(timeoutValue))
+    : 30000;
+  await callProvider(config, engine.buildTestMessages(), { fetchImpl, timeoutMs });
+  return {
+    provider: config.format,
+    model: config.model,
+    responseReceived: true,
+  };
+}
