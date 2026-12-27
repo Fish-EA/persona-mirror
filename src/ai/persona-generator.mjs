@@ -68,6 +68,29 @@ export function redactSensitiveText(value) {
     .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b/gi, "[凭据已隐去]");
 }
 
+function redactAnswerValue(value) {
+  if (typeof value === "string") return redactSensitiveText(value);
+  if (Array.isArray(value)) return value.map(redactAnswerValue);
+  if (value && typeof value === "object") {
+    const safe = {};
+    for (const [key, item] of Object.entries(value)) safe[key] = redactAnswerValue(item);
+    return safe;
+  }
+  return value;
+}
+
+function redactPersonaResult(result) {
+  return {
+    ...result,
+    name: redactSensitiveText(result.name),
+    tagline: redactSensitiveText(result.tagline),
+    keywords: (result.keywords || []).map(redactSensitiveText),
+    system_prompt: redactSensitiveText(result.system_prompt),
+    compact_prompt: redactSensitiveText(result.compact_prompt),
+    voice_samples: (result.voice_samples || []).map(redactSensitiveText),
+  };
+}
+
 export function buildUnifiedGenerationMessages({
   mode,
   answers,
@@ -76,13 +99,15 @@ export function buildUnifiedGenerationMessages({
   portraitStyle = "faithful",
 }) {
   const safeEvidence = (Array.isArray(evidence) ? evidence : []).slice(0, 80).map((item) => ({
-    speaker: clean(item.speaker),
+    speaker: redactSensitiveText(item.speaker).replace(/[\\r\\n\\t]+/g, " ").slice(0, 120),
     occurredAt: item.occurredAt || null,
     excerpt: redactSensitiveText(item.excerpt).slice(0, 2400),
   }));
-  return engine.buildGenerationMessages(mode, answers, {
+  const safeAnswers = redactAnswerValue(answers || {});
+  const safeTargetSpeaker = redactSensitiveText(targetSpeaker).replace(/[\\r\\n\\t]+/g, " ").slice(0, 120);
+  return engine.buildGenerationMessages(mode, safeAnswers, {
     portrait: portraitStyle,
-    targetSpeaker: clean(targetSpeaker),
+    targetSpeaker: safeTargetSpeaker,
     evidence: safeEvidence,
   });
 }
@@ -158,12 +183,12 @@ export async function generatePersonaResult({
     ? Math.min(180000, Math.floor(timeoutValue))
     : 90000;
   const raw = await callProvider(config, messages, { fetchImpl, timeoutMs });
-  const parsed = engine.parseModelOutput(raw, answers);
+  const parsed = engine.parseModelOutput(raw, redactAnswerValue(answers || {}));
   if (!parsed?.result?.system_prompt || parsed.result.system_prompt.trim().length < 80) {
     throw new PersonaGenerationError("ai_output_incomplete", 502);
   }
   return {
-    result: parsed.result,
+    result: redactPersonaResult(parsed.result),
     warning: parsed.warning || "",
     provider: config.format,
     model: config.model,

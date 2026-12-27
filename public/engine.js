@@ -331,12 +331,12 @@
     const opts = options || {};
     const portrait = PORTRAIT_MODES[opts.portrait] ? opts.portrait : "faithful";
     const digest = buildDigest(mode, answers);
-    const targetSpeaker = cleanString(opts.targetSpeaker).slice(0, 120);
     const escapeEvidence = function (value, maxLength) {
       return String(value == null ? "" : value)
         .replace(/[<>]/g, function (char) { return char === "<" ? "＜" : "＞"; })
         .slice(0, maxLength);
     };
+    const targetSpeaker = escapeEvidence(cleanString(opts.targetSpeaker).replace(/[\\r\\n\\t]+/g, " "), 120);
     const evidence = Array.isArray(opts.evidence) ? opts.evidence.slice(0, 80) : [];
     const evidenceText = evidence.map(function (item, index) {
       const speaker = escapeEvidence(item && item.speaker, 120);

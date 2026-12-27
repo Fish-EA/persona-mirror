@@ -1192,7 +1192,6 @@ async function handlePersonGeneration(request, env, admin, url, personId) {
       revisionId,
       surveySubmissionId: survey.id,
       chatEvidenceCount: manifestEvidence.length,
-      targetSpeaker,
       provider: generated.provider,
       model: generated.model,
       portraitStyle,
