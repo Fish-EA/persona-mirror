@@ -9,7 +9,9 @@ import { extractImportJob, persistImportJobEvidence, recordImportProcessingFailu
 import { computeFileDeleteRetryDelayMs, getFileDeleteErrorCode, FILE_DELETE_RECOVERY_BATCH_SIZE } from "./ingestion/deletions.mjs";
 import { processPendingPersonErasure } from "./ingestion/person-erasure.mjs";
 
-const IMPORT_UPLOAD_OPERATION_LEASE_MS = 2 * 60 * 60 * 1000;
+// Tigris PUT requests are aborted after 15 minutes; the extra margin lets
+// cleanup and the D1 lease release finish before a retry considers it stale.
+const IMPORT_UPLOAD_OPERATION_LEASE_MS = 30 * 60 * 1000;
 
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
