@@ -316,3 +316,12 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 
 - 人物级彻底清理的主体代码与隔离测试已经完成；剩余工作转为：最新 CI 收尾、人工代码审查、管理界面、真实 Tigris 临时对象联调计划、备份/外部副本边界、发布前审批。
 - 这不代表整个 Cloudflare 网站版已能公开发行。分享链接、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍然是独立的大里程碑。
+
+## 11. 最新验证补充（2026-12-27）
+
+- 人物级清理最新代码/测试提交：43bbec4ad7be5d2000b64f6373324b162c1382f5。
+- GitHub Actions run 52033595406：completed / success；119/119 tests pass，独立 HTML build success。
+- 新增 SQLite 事务集成测试直接调用生产代码 finalizePersonErasure()，执行它生成的 D1 batch SQL；验证人物关联记录与审计被删除、不同人物的资料保留、global/completed_count 递增一次。
+- 该测试使用隔离 SQLite fixture，不访问真实 D1，不执行真实人物擦除。
+- 仍保持：真实 D1 仅 applied 0001–0005；migration 0006 未应用；Cloudflare Worker 仍 Version 21；真实 Tigris 未联调；没有部署 / DNS / Route 变更。
+- 用户要求声音采样暂缓，`public/voice-studio.js`、录音、IndexedDB、ZIP 和 ATiLink 声音包未修改。
