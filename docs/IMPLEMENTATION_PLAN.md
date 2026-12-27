@@ -447,3 +447,12 @@ npx cf deploy --prebuilt
 ```
 
 部署后先确认 Worker Version / Deployment 与绑定，再由 Owner 浏览器重测 `/healthz`，最后运行不含人物资料的 `POST /api/admin/ai/test` 纯 OK 探针。正式域名和参与者公开访问仍需单独验收。
+
+## GitHub Actions 开发部署通道（2026-12-27）
+
+- 新增 `scripts/deploy-cloudflare-worker.mjs`：从 `.cloudflare/output/v1` 读取 CI 已构建的 Worker 模块，上传 Cloudflare Worker Version，并在校验 D1 与 9 个 Secret binding 均保留后，才将开发 Worker 100% 流量切换到该版本。
+- 该部署路径使用 Cloudflare Version Upload API 的 `keep_bindings: ["secret_text"]`，不读取、不复制、不上传现有 secret 值；仅在 metadata 中显式声明既有 D1 binding。脚本不会写入 D1、Tigris、Access、DNS、Routes 或 Custom Domains。
+- 上传前后均核验 D1 UUID、预期 Secret 名称/类型、现有 Cron `*/5 * * * *`、workers.dev enabled、Preview URLs disabled。若任何前置校验失败，新版本不会切换到流量。
+- GitHub Actions 将只在 push 到 `feature/cloud-foundation` 且部署相关源码/配置变化时执行部署步骤。Secret 只注入最后的部署步骤；PR、main 和其他分支不部署。
+- Owner 需要在 Cloudflare 创建只授予该 Account 的 `Workers Scripts Write` API Token，并在 GitHub 仓库 Settings → Secrets and variables → Actions 中保存为 `CLOUDFLARE_API_TOKEN`。不要把 Token 或 DeepSeek API Key 粘贴到聊天，也不要提交到仓库。
+- Token 未配置时，CI 和构建照常运行，部署步骤安全跳过。Owner 添加 Secret 后告知下一轮；再触发一次 feature branch 的部署相关提交即可开始部署。
