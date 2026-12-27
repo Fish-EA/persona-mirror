@@ -88,3 +88,13 @@ Tigris 官方价格页（2026-12-26 检查）列出每月免费层：
 - 不启用 public bucket。
 - 不把真实资料用于连通性测试。
 - 不启用按量超额的自动购买/升级。
+
+
+## 人物级清理的真实 Bucket 验收
+
+- 项目代码的模拟 S3 / SQLite 测试不是实际 Bucket 验收。真实操作必须单独授权，并且只在私有 Bucket 的随机测试前缀中使用合成数据。
+- 新增手册：`docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md`。其中预检命令仅为只读：`tigris buckets get "$STORAGE_BUCKET"` 查询 Soft Delete / retention；`tigris buckets object-lock get "$STORAGE_BUCKET"` 查询 Object Lock。不得运行 `tigris buckets set`、创建 Snapshot / Fork 或改变任何 Bucket 设置。
+- 若 Object Lock / Legal Hold / retention 状态不明确或已启用、Bucket 是 Fork、Snapshot 状态不一致、随机 prefix 非空或任一列表页不完整，均停止验收。
+- 手册只规划对 `people/__tigris-acceptance-<random UUID>/` 前缀执行小对象写入与项目清理函数，不会触及 D1，也不调用真实人物擦除 API。当前没有执行过该手册。
+- 当前代码新增 fail-closed 列表解析：HTTP 200 但响应缺少正确列表根节点、明确的 `IsTruncated` 或截断页 marker 时，不能把它当成空列表或完整列表。
+- 匿名化故障计数方案见 `docs/PERSON_ERASURE_DIAGNOSTICS.md`；目前是设计稿，不是已实现能力。
