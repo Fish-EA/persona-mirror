@@ -252,3 +252,10 @@
 - 新增的 D1 SQLite 集成测试调用项目实际的 finalizePersonErasure()，把该函数生成的整组 SQL 放入 SQLite 事务执行；验证人物关联表/事件/审计/上传租约均被清理，其他人物资料未被影响，全局清理计数只增加一次。
 - Migration 0006 SQLite trigger 测试仍通过；真实 D1 migration 0006 仍未应用，Worker 仍 Version 21，真实 Tigris 网络请求与真实人物清理仍未执行。
 - 此次更新仅补充测试与文档；声音采样功能未修改。
+
+## 最新人物擦除校验（2026-12-27）
+
+- 最新代码/测试提交：`d90c101452a3908fe929b6e10efdd1005ae19aa1`，Actions run `52033820601` completed/success；120/120 tests pass，独立 HTML build success。
+- 新增 D1 对象 key 对账：擦除处理会读取 `storage_objects` 与 `ingestion_file_manifest` 中该人物的全部 object key；若任何已登记 key 不属于 `people/{personId}/`，流程暂停并保留 pending，防止只清理预期前缀后删掉 D1 元数据、遗留实际对象。
+- Tigris 对象清理和 D1 transaction 主体均通过 CI / SQLite 隔离测试；真实 Tigris Bucket 仍未联调，真实 D1 migration 0006 仍未应用，Worker 仍 Version 21。
+- 因此本阶段完成的是分支代码与隔离验证，不是已部署可操作的线上功能；管理 UI、真实 Tigris 临时对象验收、外部副本/备份边界仍是发布前工作。声音采样继续保持不动。
