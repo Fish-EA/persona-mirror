@@ -6,10 +6,11 @@
 
 ### 1. 在 Cloudflare 创建部署 Token
 
-打开 Cloudflare Dashboard → 头像 → My Profile → API Tokens → Create Token → Create Custom Token。
+打开 Cloudflare Dashboard → 右上角头像 → Settings → User settings → API credentials → API Tokens → Create Token → Create Custom Token。
 
 - Token 名称：`Persona Mirror Dev Deploy`
-- Permissions：优先选择 `Individual Workers Editor`。
+- 选择 Start from scratch / 自定义 Token。
+- Permission：选择 `Individual Workers Editor`。
 - Resource scope：只选择 Worker `persona-mirror-dev-api`（Worker ID：`73819e13c4784cc3a4c805835514c7da`）。
 - 不添加整个账户级 Workers 编辑权限，也不添加 Zone DNS、Workers Routes、Access、D1、R2、Account Settings 或 User 管理权限。
 - 如果创建页面没有提供单个 Worker 的资源范围选项，先暂停并核对，不要自行改成更宽的权限。
