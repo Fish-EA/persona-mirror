@@ -165,8 +165,12 @@ WHEN
     WHERE pp.id = NEW.target_id AND p.erasure_status = 'pending'
   )) OR
   (NEW.target_type = 'storage_object' AND EXISTS (
-    SELECT 1 FROM storage_objects so JOIN people p ON p.id = so.person_id
-    WHERE so.id = NEW.target_id AND p.erasure_status = 'pending'
+    SELECT 1 FROM storage_objects so JOIN people p
+      ON p.erasure_status = 'pending'
+    WHERE so.id = NEW.target_id AND (
+      so.person_id = p.id OR
+      substr(so.object_key, 1, length('people/' || p.id || '/')) = 'people/' || p.id || '/'
+    )
   ))
 BEGIN SELECT RAISE(ABORT, 'person erasure is pending'); END;
 
@@ -240,8 +244,28 @@ WHEN NOT (
     WHERE pp.id = OLD.target_id AND p.erasure_status = 'pending'
   )) OR
   (OLD.target_type = 'storage_object' AND EXISTS (
-    SELECT 1 FROM storage_objects so JOIN people p ON p.id = so.person_id
-    WHERE so.id = OLD.target_id AND p.erasure_status = 'pending'
+    SELECT 1 FROM storage_objects so JOIN people p
+      ON p.erasure_status = 'pending'
+    WHERE so.id = OLD.target_id AND (
+      so.person_id = p.id OR
+      substr(so.object_key, 1, length('people/' || p.id || '/')) = 'people/' || p.id || '/'
+    )
   ))
 )
 BEGIN SELECT RAISE(ABORT, 'audit deletion requires person erasure'); END;
+
+
+-- The people parent row may only be removed after the controlled freeze.
+CREATE TRIGGER IF NOT EXISTS people_erasure_delete
+BEFORE DELETE ON people
+WHEN OLD.erasure_status != 'pending'
+BEGIN SELECT RAISE(ABORT, 'person deletion requires person erasure'); END;
+
+-- Only an unlinked global aggregate is retained after person erasure.
+-- No individual ID, timestamp, receipt, filename, hash or mapping is stored.
+CREATE TABLE IF NOT EXISTS person_erasure_metrics (
+  singleton TEXT PRIMARY KEY CHECK (singleton = 'global'),
+  completed_count INTEGER NOT NULL DEFAULT 0 CHECK (completed_count >= 0)
+);
+INSERT OR IGNORE INTO person_erasure_metrics (singleton, completed_count)
+VALUES ('global', 0);
