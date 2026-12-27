@@ -194,7 +194,8 @@
 - `src/worker.mjs` 新增 `POST /api/admin/people/:personId/erase`：仅 Owner 可调用，必须同源，并需显式确认字符串 `ERASE_PERSON_DATA`。成功后只标记 pending、取消 queued/running 的导入租约并撤销现有分享链接；响应明确说明 `deletionComplete=false`。
 - 人物 PATCH / archive / restore、人物导入 manifest 创建、文件上传/单文件删除、导入 job 生命周期接口、Cron 租约恢复与任务领取，都已加入 pending 检查；数据库触发器是处理请求并发写入的最后保护层。
 - 测试补充 Owner-only、确认值、Origin、幂等、取消任务、撤销分享、他人人物隔离及冻结后修改拒绝。
-- 当前代码提交基线：`9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e`；GitHub Actions run `52031048476` 为 success，`npm test` 与独立 HTML build 均通过。
+- Worker 冻结逻辑与测试提交：`9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e`；GitHub Actions run `52031048476` 为 success，`npm test` 与独立 HTML build 均通过。
+- Migration 0006 触发器收紧提交：`9ba0f733713eba3f6ca8be05344cac6a331bebc3`；当前已触发 GitHub Actions run `52031361693`，需以该 run 最终状态验收。
 
 ### 尚未完成 / 不应对外宣称可擦除
 
