@@ -228,7 +228,7 @@
 
 ### 测试证据
 
-- 最新完整核心 CI（commit f7e11a39f3ab363149c93b393a8e5717aa40c624）：run 52033076550 completed/success，118 项测试 118 pass / 0 fail；独立 HTML build 成功。
+- 最新完整核心 CI（commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb）：run 52033171404 completed/success，118 项测试 118 pass / 0 fail；独立 HTML build 成功。
 - 该 CI 包含 SQLite 执行 migration 0006 的真实 DDL / trigger 行为测试，覆盖冻结后拒绝写入、审计/revision 有限制删除、任务取消、分享链接撤销、上传租约阻挡及 global counter 无逐人字段。
 - 最新 Worker Cron 小修 commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb 的 CI run 52033171404 触发后待最终状态；文档更新提交也会触发新的完整 CI。
 
