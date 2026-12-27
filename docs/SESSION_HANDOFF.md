@@ -244,9 +244,11 @@ Cloudflare 账户名称：`Fish`
 本节为最新状态，覆盖本文件较早记录的“尚未创建 migration 0006”等历史状态。
 
 当前开发分支：feature/cloud-foundation。
-最新代码功能提交：9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e。
-最新状态文档提交：60a4a5b24ebf55798ca461ea073e6b2b2f00a865。
-CI：run 52031048476，completed / success；测试与独立 HTML build 均通过。
+Worker 冻结逻辑与测试提交：9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e。
+最近的 migration 0006 触发器收紧提交：9ba0f733713eba3f6ca8be05344cac6a331bebc3。
+最新进度文档提交：c0f3f05751c6c81c110b9dc3f229891e3dddcfd6。
+Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独立 HTML build 均通过。
+触发器收紧后的 CI：run 52031361693，已触发，最终状态待验收。
 
 ### 已提交但未部署的冻结基础
 
