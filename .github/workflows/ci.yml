@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -45,12 +47,14 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs";
+          import { execFileSync } from "node:child_process";
           const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-          const changed = (event.commits ?? []).flatMap((commit) => [
-            ...(commit.added ?? []),
-            ...(commit.modified ?? []),
-            ...(commit.removed ?? []),
-          ]);
+          const before = event.before;
+          const changed = before && !/^0+$/.test(before)
+            ? execFileSync("git", ["diff", "--name-only", before, process.env.GITHUB_SHA], { encoding: "utf8" })
+                .split("\\n").filter(Boolean)
+            : execFileSync("git", ["show", "--format=", "--name-only", "HEAD"], { encoding: "utf8" })
+                .split("\\n").filter(Boolean);
           const relevant = changed.some((file) =>
             file === "cloudflare.config.ts" ||
             file === "package.json" ||
@@ -60,8 +64,8 @@ jobs:
             file.startsWith("src/") ||
             file.startsWith("public/")
           );
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${relevant}\n`);
-          console.log(`Development deployment inputs changed: ${relevant}`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${relevant}\\n`);
+          console.log(`Deployment-relevant files changed: ${relevant}`);
           NODE
       - name: Deploy development Worker while preserving existing secrets
         if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cloud-foundation' && steps.deploy_scope.outputs.changed == 'true'
