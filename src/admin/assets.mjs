@@ -1400,6 +1400,35 @@ export const ADMIN_JS = String.raw`(() => {
     }
   }
 
+  async function refreshErasureStatus() {
+    if (!state.activePerson) return;
+    const personId = state.activePerson.id;
+    const button = $("#erase-check-button");
+    button.disabled = true;
+    button.textContent = "正在检查…";
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId));
+      if (state.activePerson?.id !== personId) return;
+      state.activePerson = result.person;
+      renderErasureStatus(result.person);
+      if (result.person.erasureStatus === "pending") {
+        $("#erase-status").textContent += " 最近检查：仍处于待清理状态；这不代表失败或完成，系统会按计划继续重试。";
+      }
+      await loadPeople();
+    } catch (error) {
+      if (error.status === 404) {
+        detailDialog.close();
+        await loadPeople();
+        toast("该人物档案已从活动管理系统中移除。按隐私政策，系统不会保留逐人的完成回执。");
+        return;
+      }
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+      button.textContent = "刷新清理状态";
+    }
+  }
+
   async function restorePerson(id) {
     try {
       await api("/api/admin/people/" + encodeURIComponent(id) + "/restore", { method: "POST" });
