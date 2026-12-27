@@ -4,7 +4,7 @@
 
 最后核对：2026-12-27（America/Los_Angeles）
 
-最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。
+最近一次完整运行时代码验证基准：`5dd1f81cc0f60eb0f2b8faabf64c4669f7d12310`；Actions run `52036581886` completed / success（121/121 tests pass，独立 HTML build success）。
 
 ## 0. 接手时先读什么
 
@@ -359,3 +359,14 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 最新 UI 不是完整浏览器验收：CI 只检查脚本包含必要流程、语法可解析及 HTML/CSS 结构；Access 真实登录、按钮交互和真实清理链尚未 E2E。
 - pending 详情会保留姓名标题、人物 ID 和顶部摘要统计；操作入口仅剩状态刷新。逐人错误不持久化，匿名化运维诊断仍是后续设计项。
 - 交接时请从 GitHub 实时刷新当前分支 HEAD 和最新 CI；本文件只固定记录运行时代码验证基准与最近一次文档同步检查，避免在文档提交中反复自引用更新 SHA。本次更新未应用 migration 0006、未部署 Worker、未访问真实 Tigris，也未修改 DNS、正式域名或声音采样内容。
+
+
+## 15. 最新 Tigris 安全复核与验收准备（2026-12-27）
+
+- 人工复核发现 XML 列表解析器原先把缺失的 `IsTruncated` 当成 false。已修复为验证正确的 ListBucketResult / ListVersionsResult 根节点、明确的 IsTruncated 布尔值，以及截断页分页 marker；不完整 HTTP 200 响应 fail closed，不会触发 DELETE。
+- 测试增加了列表缺字段、截断页缺 marker 和上层人物清理不执行 DELETE 的断言。运行时代码提交 `5dd1f81cc0f60eb0f2b8faabf64c4669f7d12310`，Actions run `52036581886` success：121/121 pass、0 fail / 0 skipped，独立 HTML build success。
+- 新增 `docs/PERSON_ERASURE_DIAGNOSTICS.md`：只保留 singleton=global 的累计失败尝试次数，不存时间、personId、文件名、对象 key、hash、requestId 或错误正文。该表/代码/API/UI 尚未实现。
+- 新增 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md`：只读检查 Bucket/Soft Delete/Object Lock/Snapshot/Fork；通过后使用随机测试前缀与合成小对象验证版本、delete marker、Soft Delete purge 和分页续跑。该手册尚未执行，也未对真实 Bucket 发请求。
+- 真实 D1 migration 0006 未 apply；Worker 仍 Version 21；没有真实对象/人物清理；无 DNS / 路由 / 正式域名变化。
+- 声音采样、录音、IndexedDB、声音 ZIP 与 ATiLink 声音包仍保持原样。
+- 新窗口接手时请读上述两份新增文档，并实时核对 GitHub 最新 HEAD / CI 与 Cloudflare 部署状态。
