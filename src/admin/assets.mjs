@@ -838,10 +838,11 @@ export const ADMIN_JS = String.raw`(() => {
       const editForm = $("#evidence-edit-form");
       editForm.hidden = true;
       editForm.reset();
-      $("#evidence-edit-toggle").hidden = !!state.activePerson.archivedAt;
-      $("#evidence-edit-hint").textContent = state.activePerson.archivedAt
-        ? "已归档人物的证据只允许查看"
-        : "原始来源与 provenance 不可修改";
+      const personFrozen = state.activePerson.erasureStatus === "pending";
+      $("#evidence-edit-toggle").hidden = !!state.activePerson.archivedAt || personFrozen;
+      $("#evidence-edit-hint").textContent = personFrozen
+        ? "人物正在彻底清理，相关内容已冻结"
+        : (state.activePerson.archivedAt ? "已归档人物的证据只允许查看" : "原始来源与 provenance 不可修改");
       $("#evidence-edit-speaker").value = evidence.speaker || "";
       $("#evidence-edit-excerpt").value = evidence.excerpt || "";
       $("#evidence-edit-context").value = evidence.contextText || "";
@@ -903,7 +904,7 @@ export const ADMIN_JS = String.raw`(() => {
 
   async function submitEvidenceRevision(event) {
     event.preventDefault();
-    if (!state.activePerson || !state.activeEvidenceDetail || state.evidenceEditSubmitting) return;
+    if (!state.activePerson || state.activePerson.erasureStatus === "pending" || !state.activeEvidenceDetail || state.evidenceEditSubmitting) return;
 
     const submit = $("#evidence-edit-submit");
     const personId = state.activePerson.id;
@@ -1224,7 +1225,7 @@ export const ADMIN_JS = String.raw`(() => {
   }
 
   async function uploadSelectedFiles() {
-    if (!state.activePerson || state.importUploading) return;
+    if (!state.activePerson || state.activePerson.erasureStatus === "pending" || state.importUploading) return;
     const selected = Array.from($("#import-file-input").files || []);
     if (!selected.length) {
       toast("请先选择要导入的文件。", true);
@@ -1362,7 +1363,7 @@ export const ADMIN_JS = String.raw`(() => {
 
   async function savePerson(event) {
     event.preventDefault();
-    if (!state.activePerson) return;
+    if (!state.activePerson || state.activePerson.erasureStatus === "pending") return;
     const save = $("#save-button");
     save.disabled = true;
     save.textContent = "正在保存…";
@@ -1383,7 +1384,7 @@ export const ADMIN_JS = String.raw`(() => {
   }
 
   async function archivePerson() {
-    if (!state.activePerson) return;
+    if (!state.activePerson || state.activePerson.erasureStatus === "pending") return;
     if (!window.confirm("归档后，这个人物会从默认列表中隐藏，但证据与人格历史不会删除。继续归档吗？")) return;
     const button = $("#archive-button");
     button.disabled = true;
