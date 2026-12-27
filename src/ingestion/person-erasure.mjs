@@ -1,0 +1,131 @@
+import { erasePersonStoredObjects } from "../storage/object-operations.mjs";
+
+const PERSON_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+export const PERSON_ERASURE_RECOVERY_BATCH_SIZE = 1;
+
+function statement(DB, sql, ...params) {
+  return DB.prepare(sql).bind(...params);
+}
+
+/**
+ * Final D1 erasure is one batch/transaction. The audit rows are removed first,
+ * while their target rows still exist and the narrowly-scoped erasure triggers
+ * can prove that every target belongs to the pending person.
+ */
+export async function finalizePersonErasure(DB, personId, now = new Date().toISOString()) {
+  if (typeof personId !== "string" || !PERSON_ID_PATTERN.test(personId)) {
+    throw new TypeError("personId is invalid");
+  }
+  if (typeof now !== "string" || !Number.isFinite(Date.parse(now))) {
+    throw new TypeError("now must be an ISO-compatible timestamp");
+  }
+
+  const prefix = "people/" + personId + "/";
+  const batch = await DB.batch([
+    statement(DB, [
+      "INSERT INTO person_erasure_metrics (singleton, completed_count, updated_at)",
+      "SELECT 'global', 1, ? WHERE EXISTS (",
+      "SELECT 1 FROM people WHERE id = ? AND erasure_status = 'pending'",
+      ") ON CONFLICT(singleton) DO UPDATE SET",
+      "completed_count = person_erasure_metrics.completed_count + 1,",
+      "updated_at = excluded.updated_at",
+    ].join(" "), now, personId),
+
+    // Keep this first: audit deletion triggers resolve ownership through the
+    // people / evidence / job / file / profile / storage rows below.
+    statement(DB, [
+      "DELETE FROM audit_log WHERE",
+      "(target_type = 'person' AND target_id = ?) OR",
+      "(target_type = 'evidence_item' AND target_id IN (",
+      "SELECT id FROM evidence_items WHERE person_id = ?)) OR",
+      "(target_type = 'ingestion_job' AND target_id IN (",
+      "SELECT id FROM ingestion_jobs WHERE person_id = ?)) OR",
+      "(target_type = 'ingestion_file' AND target_id IN (",
+      "SELECT id FROM ingestion_file_manifest WHERE person_id = ?)) OR",
+      "(target_type = 'persona_profile' AND target_id IN (",
+      "SELECT id FROM persona_profiles WHERE person_id = ?)) OR",
+      "(target_type = 'storage_object' AND target_id IN (",
+      "SELECT id FROM storage_objects WHERE person_id = ? OR substr(object_key, 1, length(?)) = ?))",
+    ].join(" "), personId, personId, personId, personId, personId, personId, prefix, prefix),
+
+    statement(DB, [
+      "DELETE FROM survey_submissions WHERE share_link_id IN (",
+      "SELECT id FROM share_links WHERE person_id = ?)",
+    ].join(" "), personId),
+    statement(DB, "DELETE FROM share_links WHERE person_id = ?", personId),
+
+    statement(DB, [
+      "DELETE FROM ingestion_file_events WHERE file_id IN (",
+      "SELECT id FROM ingestion_file_manifest WHERE person_id = ?)",
+    ].join(" "), personId),
+    statement(DB, [
+      "DELETE FROM ingestion_job_events WHERE job_id IN (",
+      "SELECT id FROM ingestion_jobs WHERE person_id = ?)",
+    ].join(" "), personId),
+
+    statement(DB, [
+      "DELETE FROM evidence_revisions WHERE evidence_id IN (",
+      "SELECT id FROM evidence_items WHERE person_id = ?)",
+    ].join(" "), personId),
+    statement(DB, "DELETE FROM evidence_items WHERE person_id = ?", personId),
+
+    statement(DB, [
+      "DELETE FROM persona_revisions WHERE profile_id IN (",
+      "SELECT id FROM persona_profiles WHERE person_id = ?)",
+    ].join(" "), personId),
+    statement(DB, "DELETE FROM persona_profiles WHERE person_id = ?", personId),
+
+    statement(DB, "DELETE FROM ingestion_file_manifest WHERE person_id = ?", personId),
+    statement(DB, [
+      "DELETE FROM storage_objects WHERE person_id = ? OR substr(object_key, 1, length(?)) = ?",
+    ].join(" "), personId, prefix, prefix),
+    statement(DB, "DELETE FROM ingestion_jobs WHERE person_id = ?", personId),
+
+    // Parent record is deliberately last. A trigger rejects this unless the
+    // status remains pending, and the change count guards the aggregate counter.
+    statement(DB, "DELETE FROM people WHERE id = ? AND erasure_status = 'pending'", personId),
+  ]);
+
+  const finalResult = batch?.[batch.length - 1];
+  if (Number(finalResult?.meta?.changes || 0) !== 1) {
+    return { ok: false, errorCode: "person_erasure_not_pending" };
+  }
+  return { ok: true };
+}
+
+/**
+ * Processes at most one pending person per invocation. There is intentionally
+ * no per-person progress row or receipt: the frozen person row itself is the
+ * temporary retry marker until its data and object prefix have been removed.
+ */
+export async function processPendingPersonErasure(env, now = new Date().toISOString(), {
+  eraseObjects = erasePersonStoredObjects,
+} = {}) {
+  if (!env?.DB) return { processed: false, complete: false, errorCode: "database_not_configured" };
+  try {
+    const pending = await env.DB.prepare([
+      "SELECT id FROM people WHERE erasure_status = 'pending'",
+      "ORDER BY erasure_requested_at, id LIMIT ?",
+    ].join(" ")).bind(PERSON_ERASURE_RECOVERY_BATCH_SIZE).first();
+    if (!pending?.id) return { processed: false, complete: false };
+
+    const storage = await eraseObjects({
+      env, personId: pending.id, now: new Date(now), maxDeletes: 25,
+    });
+    if (!storage?.ok) {
+      return { processed: true, complete: false, errorCode: storage?.errorCode || "storage_erasure_failed" };
+    }
+    if (storage.complete !== true) {
+      return { processed: true, complete: false, deletedObjects: Number(storage.deleted) || 0 };
+    }
+
+    const result = await finalizePersonErasure(env.DB, pending.id, now);
+    if (!result.ok) {
+      return { processed: true, complete: false, errorCode: result.errorCode };
+    }
+    return { processed: true, complete: true, erasedObjectCount: Number(storage.deleted) || 0 };
+  } catch {
+    // Do not persist or return raw errors: they may contain keys, IDs or provider details.
+    return { processed: true, complete: false, errorCode: "person_erasure_processing_unavailable" };
+  }
+}
