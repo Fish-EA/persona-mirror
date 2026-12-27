@@ -516,3 +516,88 @@ test("person object erasure fails closed for forked buckets and ambiguous Soft D
   assert.equal(ambiguous.errorCode, "storage_soft_delete_listing_failed");
   assert.equal(deleteCalls, 0);
 });
+
+
+test("person object erasure preserves a live version prefix mismatch", async () => {
+  let deleteCalls = 0;
+  const result = await erasePersonStoredObjects({
+    env, personId: "p-version-prefix",
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(url);
+      if (init.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "x-tigris-enable-snapshot": "true" } });
+      }
+      if (init.method === "GET" && parsed.searchParams.has("versions")) {
+        return new Response(
+          "<ListVersionsResult><IsTruncated>false</IsTruncated>" +
+          "<Version><Key>people/another-person/file.txt</Key><VersionId>v1</VersionId></Version>" +
+          "</ListVersionsResult>",
+          { status: 200 },
+        );
+      }
+      if (init.method === "DELETE") deleteCalls += 1;
+      throw new Error("unexpected Tigris request");
+    },
+    now: NOW,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "storage_listing_prefix_mismatch");
+  assert.equal(deleteCalls, 0);
+});
+
+test("person object erasure preserves a non-snapshot object prefix mismatch", async () => {
+  let deleteCalls = 0;
+  const result = await erasePersonStoredObjects({
+    env, personId: "p-object-prefix",
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(url);
+      if (init.method === "HEAD") return new Response(null, { status: 200 });
+      if (init.method === "GET" && parsed.searchParams.get("list-type") === "2") {
+        return new Response(
+          "<ListBucketResult><IsTruncated>false</IsTruncated>" +
+          "<Contents><Key>people/another-person/file.txt</Key></Contents>" +
+          "</ListBucketResult>",
+          { status: 200 },
+        );
+      }
+      if (init.method === "DELETE") deleteCalls += 1;
+      throw new Error("unexpected Tigris request");
+    },
+    now: NOW,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "storage_listing_prefix_mismatch");
+  assert.equal(deleteCalls, 0);
+});
+
+test("person object erasure preserves a Soft Delete view prefix mismatch", async () => {
+  let deleteCalls = 0;
+  const result = await erasePersonStoredObjects({
+    env, personId: "p-soft-prefix",
+    fetchImpl: async (_url, init) => {
+      if (init.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "x-tigris-enable-snapshot": "true" } });
+      }
+      if (init.method === "GET" && init.headers?.["x-tigris-soft-delete"] !== "true") {
+        return new Response(
+          "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>",
+          { status: 200 },
+        );
+      }
+      if (init.method === "GET" && init.headers?.["x-tigris-soft-delete"] === "true") {
+        return new Response(
+          "<ListVersionsResult><IsTruncated>false</IsTruncated>" +
+          "<Version><Key>people/another-person/recovery.txt</Key><VersionId>v2</VersionId><SoftDeleted>true</SoftDeleted></Version>" +
+          "</ListVersionsResult>",
+          { status: 200 },
+        );
+      }
+      if (init.method === "DELETE") deleteCalls += 1;
+      throw new Error("unexpected Tigris request");
+    },
+    now: NOW,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "storage_listing_prefix_mismatch");
+  assert.equal(deleteCalls, 0);
+});

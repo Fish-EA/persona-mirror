@@ -358,7 +358,7 @@ export async function erasePersonStoredObjects({
   const batchLimit = maxDeletes;
   if (bucket.snapshotEnabled) {
     const listing = await listStoredObjectVersions({ env, prefix, maxKeys: LIST_PAGE_SIZE, fetchImpl, now });
-    if (!listing.ok) return { ok: false, errorCode: "storage_version_listing_failed", status: listing.status };
+    if (!listing.ok) return { ok: false, errorCode: listing.errorCode === "storage_listing_prefix_mismatch" ? listing.errorCode : "storage_version_listing_failed", status: listing.status };
     for (const version of listing.items) {
       const result = await deleteStoredObjectVersion({
         env, objectKey: version.key, versionId: version.versionId, fetchImpl, now,
@@ -376,7 +376,7 @@ export async function erasePersonStoredObjects({
     }
   } else {
     const listing = await listStoredObjects({ env, prefix, maxKeys: LIST_PAGE_SIZE, fetchImpl, now });
-    if (!listing.ok) return { ok: false, errorCode: "storage_object_listing_failed", status: listing.status };
+    if (!listing.ok) return { ok: false, errorCode: listing.errorCode === "storage_listing_prefix_mismatch" ? listing.errorCode : "storage_object_listing_failed", status: listing.status };
     for (const objectKey of listing.keys) {
       const result = await deleteStoredObject({ env, objectKey, fetchImpl, now });
       if (!result.ok) {
@@ -402,7 +402,7 @@ export async function erasePersonStoredObjects({
         snapshotEnabled: bucket.snapshotEnabled, softDeleteEnabled: false,
       };
     }
-    return { ok: false, errorCode: "storage_soft_delete_listing_failed", status: softDeleted.status };
+    return { ok: false, errorCode: softDeleted.errorCode === "storage_listing_prefix_mismatch" ? softDeleted.errorCode : "storage_soft_delete_listing_failed", status: softDeleted.status };
   }
   for (const version of softDeleted.items) {
     if (!version.softDeleted) {
