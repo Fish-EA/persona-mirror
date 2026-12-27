@@ -102,7 +102,7 @@
 ### Tigris 对象存储
 
 - 当前上传对象 key 的格式是 `people/{personId}/imports/{fileId}/{sha256}`，可以按人物前缀定位。
-- 当前 `src/storage/object-operations.mjs` 实现了按单个 object key 的 PUT / HEAD / DELETE；**仓库源码尚未实现按人物前缀列举对象、列举对象版本或快照清理**。
+- 原始文件逐文件操作仍使用单 key 的 PUT / HEAD / DELETE；另有 `erasePersonStoredObjects()` 专用于人物级清理，已在开发分支实现按人物前缀列举、版本 / delete marker 遍历与删除、Soft Delete 独立枚举和 purge、分批续跑。**这些实现尚未向真实 Tigris Bucket 发请求验证，也尚未部署。**
 - Tigris 官方 S3 API 文档列出 `ListObjectsV2`（含 prefix / pagination）和 `ListObjectVersions` 支持；Soft Delete 文档说明 `ListObjectVersions` 可按 prefix 分页返回已删除版本，即使 Bucket 未启用传统 versioning。这是供应商能力，不代表当前项目代码已接入或真实网络验收通过。
 - Tigris Soft Delete 是 Bucket 级设置。若启用，普通对象 DELETE 会进入可恢复的已删除状态；保留期可设 7–90 天，首次启用默认 7 天，期间仍占用存储。永久清除需要按每个 deleted version 的 versionId 执行专门 purge（`DELETE ?versionId=...` 并带 `X-Tigris-Soft-Delete: true`）；普通 DELETE 成功不等于永久清除。
 - 若 Bucket 是 Snapshot 类型，Tigris 文档说明其版本能力已启用；不带 versionId 的普通 DELETE 会创建 delete marker，较早版本仍可能保持可读。可用 ListBuckets + `X-Tigris-Snapshot: {bucket}` 列举快照，并用 ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查特定快照内容。对具体 object version 执行 version-aware DELETE，官方说明会从 Bucket 与所有快照中一起移除该版本；若 Soft Delete 同时启用，该版本还需按 Soft Delete 流程永久 purge。Object Lock / retention / legal hold 也可能拒绝删除或限制提前清除。
