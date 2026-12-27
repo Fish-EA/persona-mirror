@@ -79,6 +79,7 @@ export async function finalizePersonErasure(DB, personId, now = new Date().toISO
       "DELETE FROM storage_objects WHERE person_id = ? OR substr(object_key, 1, length(?)) = ?",
     ].join(" "), personId, prefix, prefix),
     statement(DB, "DELETE FROM ingestion_jobs WHERE person_id = ?", personId),
+    statement(DB, "DELETE FROM person_storage_operations WHERE person_id = ?", personId),
 
     // Parent record is deliberately last. A trigger rejects this unless the
     // status remains pending, and the change count guards the aggregate counter.
@@ -107,6 +108,14 @@ export async function processPendingPersonErasure(env, now = new Date().toISOStr
       "ORDER BY erasure_requested_at, id LIMIT ?",
     ].join(" ")).bind(PERSON_ERASURE_RECOVERY_BATCH_SIZE).first();
     if (!pending?.id) return { processed: false, complete: false };
+
+    const activeOperations = await env.DB.prepare([
+      "SELECT COUNT(*) AS activeCount FROM person_storage_operations",
+      "WHERE person_id = ? AND expires_at > ?",
+    ].join(" ")).bind(pending.id, now).first();
+    if (Number(activeOperations?.activeCount || 0) > 0) {
+      return { processed: true, complete: false, waitingForActiveOperations: true };
+    }
 
     const storage = await eraseObjects({
       env, personId: pending.id, now: new Date(now), maxDeletes: 25,
