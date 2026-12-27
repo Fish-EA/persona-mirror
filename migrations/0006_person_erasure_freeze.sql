@@ -269,3 +269,24 @@ CREATE TABLE IF NOT EXISTS person_erasure_metrics (
 );
 INSERT OR IGNORE INTO person_erasure_metrics (singleton, completed_count)
 VALUES ('global', 0);
+
+
+-- Uploads already in flight at the moment of freeze must finish (or expire)
+-- before object enumeration starts, otherwise a late PUT could recreate an
+-- object after the erasure scan has reported an empty prefix.
+CREATE TABLE IF NOT EXISTS person_storage_operations (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES people(id),
+  operation_type TEXT NOT NULL CHECK (operation_type IN ('upload')),
+  started_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_person_storage_operations_person_expiry
+  ON person_storage_operations(person_id, expires_at);
+
+CREATE TRIGGER IF NOT EXISTS person_storage_operations_erasure_insert
+BEFORE INSERT ON person_storage_operations
+WHEN EXISTS (
+  SELECT 1 FROM people WHERE id = NEW.person_id AND erasure_status = 'pending'
+)
+BEGIN SELECT RAISE(ABORT, 'person erasure is pending'); END;
