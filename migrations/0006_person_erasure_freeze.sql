@@ -13,13 +13,6 @@ CREATE INDEX IF NOT EXISTS idx_people_erasure_pending
 CREATE TRIGGER IF NOT EXISTS people_erasure_pending_update
 BEFORE UPDATE ON people
 WHEN OLD.erasure_status = 'pending'
-  AND (
-    NEW.display_name IS NOT OLD.display_name OR
-    NEW.notes IS NOT OLD.notes OR
-    NEW.archived_at IS NOT OLD.archived_at OR
-    NEW.erasure_status IS NOT OLD.erasure_status OR
-    NEW.erasure_requested_at IS NOT OLD.erasure_requested_at
-  )
 BEGIN SELECT RAISE(ABORT, 'person erasure is pending'); END;
 
 -- Freeze all current and reserved person-scoped write paths at the database
@@ -69,12 +62,15 @@ CREATE TRIGGER IF NOT EXISTS ingestion_jobs_erasure_update
 BEFORE UPDATE ON ingestion_jobs
 WHEN EXISTS (SELECT 1 FROM people WHERE id = OLD.person_id AND erasure_status = 'pending')
   AND NOT (
-    NEW.status = 'cancelled' AND
+    NEW.status = 'cancelled' AND NEW.cancelled_at IS NOT NULL AND
+    NEW.completed_at IS NOT NULL AND NEW.started_at IS NULL AND
     NEW.lease_token IS NULL AND NEW.lease_expires_at IS NULL AND
     NEW.id = OLD.id AND NEW.person_id = OLD.person_id AND
-    NEW.job_type = OLD.job_type AND NEW.result_json IS OLD.result_json AND
-    NEW.input_object_ids_json = OLD.input_object_ids_json AND
+    NEW.job_type = OLD.job_type AND NEW.input_object_ids_json = OLD.input_object_ids_json AND
+    NEW.result_json IS OLD.result_json AND NEW.error_code IS OLD.error_code AND
     NEW.attempts = OLD.attempts AND NEW.max_attempts = OLD.max_attempts AND
+    NEW.created_by IS OLD.created_by AND NEW.created_at = OLD.created_at AND
+    NEW.available_at = OLD.available_at AND NEW.last_error_at IS OLD.last_error_at AND
     NEW.idempotency_key IS OLD.idempotency_key AND
     NEW.request_sha256 IS OLD.request_sha256
   )
