@@ -1,6 +1,6 @@
 # 人物资料彻底清理政策与实现设计
 
-状态：**政策已由项目 Owner 选择 A；技术实现进行中。Migration 0006 与 Owner-only 冻结入口已提交到开发分支并通过 CI，但迁移尚未应用，完整 Tigris 对象版本清理和 D1 人物擦除尚未实现、尚未部署。**
+状态：**政策 A 已确认；人物级清理主体代码（migration 0006、Worker 冻结与 Cron、Tigris 对象/版本清理、D1 原子擦除）及 Owner 管理界面已提交到 `feature/cloud-foundation`，最新 CI 通过。真实 D1 尚未应用 0006，Worker 仍 Version 21，真实 Tigris 尚未联调，因此还不能对真实人物执行清理。**
 
 适用仓库：`Fish-EA/persona-mirror`  
 适用开发分支：`feature/cloud-foundation`  
@@ -23,7 +23,7 @@
 
 完成后只允许保留**不关联任何人物的全局汇总计数**，用于确认系统累计完成过多少次清理。不得保存每个人一条的清理凭证、人物 ID、姓名、文件名、内容、哈希或可反查的映射。
 
-清理完成时，管理界面可在本次请求响应中告知 Owner「主系统资料清理已完成」，但不在服务器保存可对应到该人物的回执。全局计数不是单个人物的证明文件。
+当前实现采用异步清理：Owner 的申请接口先返回 `202 pending`，表示人物已冻结、但清理尚未完成；Cron 在后续周期清理 Tigris 对象/版本，全部完成后再提交 D1 原子擦除。Owner 手动刷新时，仍存在人物记录就显示 pending；人物记录返回 404 时，界面提示该人物已从活动管理系统移除。按政策 A，不保存逐人完成回执。全局计数不是单个人物的证明文件。
 
 ## 2. 与现有功能的区别
 
@@ -300,8 +300,16 @@
 
 - 已在 `feature/cloud-foundation` 增加 Owner 身份读取；非 Owner 不显示人物彻底清除入口。
 - 申请前先展示清除范围和备份 / 平台日志 / 第三方副本边界，随后要求输入完整确认短语 `ERASE_PERSON_DATA`，再调用现有同源保护 API。
-- 进入 pending 后，人物在列表中显示“彻底清理中”；详情页只保留清理状态和手动刷新入口，并禁用名称/备注编辑，隐藏导入与证据工作区。
+- 进入 pending 后，人物在列表中显示“彻底清理中”；详情页禁用名称/备注编辑，隐藏导入与证据工作区；可执行操作只剩清理状态刷新，页面仍显示人物标题、ID 和已有汇总数字，便于 Owner 确认当前档案，并禁用名称/备注编辑，隐藏导入与证据工作区。
 - 状态检查仍返回 pending 时，界面明确表示“尚未完成”，不把持续待处理误报为成功或失败；档案 404 时关闭详情并刷新列表，告知活动档案已移除。
 - 根据政策 A，清理完成后不保存逐人完成回执，因此界面不会保留逐人“已完成”历史卡片。长期 pending 也不保存逐人错误详情；当前只能提示尚未完成，匿名化运维诊断仍待设计。
-- 前端/Worker 管理页回归测试覆盖 Owner identity gate、确认短语、清理状态入口、HTML 和 CSS；提交 `edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390` 的 Actions run `52034612458` completed/success。
+- 前端/Worker 管理页检查覆盖 Owner identity gate、确认短语、清理状态入口、HTML/CSS 结构和脚本语法；提交 `edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390` 的 run `52034612458` 与最新分支 HEAD 的 run `52034715127` 均 completed/success。最新 run 日志确认 120/120 tests pass、0 failed、0 skipped，独立 HTML build 成功。这里不是浏览器真实点击 E2E。
 - 本次仅提交代码与文档：没有 apply migration 0006、部署 Worker、向真实 Tigris 发请求、删除真实对象或人物资料，也没有改 DNS / 路由。声音采样相关文件仍未修改。
+
+
+## 9. 最新分支与 CI 复核（2026-12-27）
+
+- 当前 `feature/cloud-foundation` HEAD：`338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`。
+- GitHub Actions run `52034715127` 对应该 HEAD，completed / success；日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。
+- 这轮检查未发现 Worker / 迁移 / 存储核心代码被误改；最近代码变更集中在管理资源、Worker 管理页断言与进度文档。
+- CI 对管理 UI 的检查是脚本内容断言、JavaScript 语法解析和 HTML/CSS 结构断言；没有真实浏览器交互测试，也没有真实 Tigris / D1 / Worker 部署验证。
