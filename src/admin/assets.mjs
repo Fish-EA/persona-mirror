@@ -1483,6 +1483,8 @@ export const ADMIN_JS = String.raw`(() => {
   $("#create-form").addEventListener("submit", createPerson);
   $("#detail-form").addEventListener("submit", savePerson);
   $("#archive-button").addEventListener("click", archivePerson);
+  $("#erase-button").addEventListener("click", erasePerson);
+  $("#erase-check-button").addEventListener("click", refreshErasureStatus);
   $("#import-source-kind").addEventListener("change", applyImportAccept);
   $("#import-file-input").addEventListener("change", renderSelectedImportFiles);
   $("#import-upload-button").addEventListener("click", uploadSelectedFiles);
@@ -1561,6 +1563,16 @@ export const ADMIN_JS = String.raw`(() => {
     }
   });
 
+  async function initializeAdmin() {
+    try {
+      const identity = await api("/api/admin/me");
+      state.isOwner = identity.admin?.role === "owner";
+    } catch (error) {
+      toast(error.message, true);
+    }
+    await loadPeople();
+  }
+
   applyImportAccept();
-  loadPeople();
+  initializeAdmin();
 })();`;
