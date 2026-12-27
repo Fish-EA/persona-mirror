@@ -9,9 +9,10 @@
 打开 Cloudflare Dashboard → 头像 → My Profile → API Tokens → Create Token → Create Custom Token。
 
 - Token 名称：`Persona Mirror Dev Deploy`
-- Permissions：仅添加 Account → Workers Scripts → Write（旧界面可能显示 Edit）。
-- Account Resources：只选择部署这个 Worker 所属的那个 Cloudflare Account。
-- 不添加 Zone DNS、Workers Routes、Access、D1 Write、R2 Write、Account Settings 或 User 管理权限。
+- Permissions：优先选择 `Individual Workers Editor`。
+- Resource scope：只选择 Worker `persona-mirror-dev-api`（Worker ID：`73819e13c4784cc3a4c805835514c7da`）。
+- 不添加整个账户级 Workers 编辑权限，也不添加 Zone DNS、Workers Routes、Access、D1、R2、Account Settings 或 User 管理权限。
+- 如果创建页面没有提供单个 Worker 的资源范围选项，先暂停并核对，不要自行改成更宽的权限。
 - 过期时间建议 90 天；GitHub-hosted runner 的 IP 会变化，不要添加固定来源 IP 限制。
 
 创建后立即复制 Token。Cloudflare 只显示一次。
