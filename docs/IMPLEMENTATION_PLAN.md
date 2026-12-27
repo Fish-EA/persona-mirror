@@ -391,3 +391,16 @@
 - 第 5 步（正式域名）：`qzz.io` Zone 不在当前 Cloudflare 账户，未绑定，待域名管理位置确认。
 
 后续必须先补齐 AI Secret、可控且受 Access 保护的开发访问入口和 Tigris 只读配置确认，再部署新 Worker 并执行真实问卷 / AI / 对象存储 E2E。正式域名保持最后一步。
+
+
+## AI 密钥接入与 Cloudflare 当前版本核验（2026-12-27）
+
+- Owner 已在 Cloudflare Dashboard 的 Worker Production 环境创建 `SOULPRINT_API_KEY` Secret。只读核验 Worker binding 清单确认其名称为 `SOULPRINT_API_KEY`、类型为 `secret_text`；没有读取或输出密钥值。
+- Dashboard 创建了 Worker Version 22（`47368013-9569-4391-bce7-a597cc6f8288`），当前 Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 指向该版本 100% 流量。版本注释为 `Add secret: SOULPRINT_API_KEY`，属于添加 Secret 后的版本更新，不能视为 GitHub 开发分支代码发布。
+- 现有 Cloudflare Access 应用 `Persona Mirror - Development Worker` 使用 Worker 级目标和 Owner-only allow policy。Worker 级 Access 覆盖整个 Worker 的请求；参与者公开问卷路径不能直接沿用此整站登录保护。
+- Account workers.dev 子域已存在，但该 Worker 的 `workers.dev` 与 Preview URLs 均仍关闭；没有 HTTP 入口、Worker Route 或 Custom Domain。
+- `feature/cloud-foundation` 新 HEAD：`673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6`。新增 `SOULPRINT_API_KEY: bindings.secret()` 声明，未提交密钥值。
+- GitHub Actions run `52059098868` completed / success：163 项测试通过，独立 HTML、Worker build 和 `cf deploy --prebuilt --dry-run` 均通过；dry-run 561.91 KiB（gzip 127.12 KiB），明确 no traffic changes。
+- 当前尚未部署该分支代码，尚未执行真实 AI OK 探针；也未启用 workers.dev/Preview、绑定域名、添加路由、改 DNS 或运行真实 Tigris 对象操作。
+
+下一步先确定临时开发入口的 Access 路径策略：管理页面和 `/api/admin/*` 必须 Owner-only；公开参与者流量只允许精确开放 `/s/*`、`/api/share/*` 与 `/share/*`，不得对整个 Worker 设置匿名 bypass。策略验收通过后，才发布分支代码并运行不含人物资料的 AI OK 探针。正式域名仍保持最后一步。

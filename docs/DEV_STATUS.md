@@ -431,3 +431,18 @@
 3. 用无个人资料的 OK 探针验证真实 AI；再用明确同意的合成/测试人物做公开问卷、Owner 查看、TXT/Markdown/JSON 聊天证据和统一 Skill 全链路测试。
 4. 按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 先只读检查 Bucket；通过停止条件后，再对随机测试前缀使用无个人信息的小对象验证上传、版本列举、读回与最终删除。
 5. 只有确认 `qzz.io` DNS/Zone 的实际管理账户、Access 保护及所有 E2E 通过后，才单独办理正式域名绑定。
+
+## AI Secret 接入后的真实环境状态（2026-12-27）
+
+- 已确认 Cloudflare Production Worker 存在 `SOULPRINT_API_KEY`，binding 类型 `secret_text`。从未读取、记录或回显 Secret 值。
+- Cloudflare Version 22（`47368013-9569-4391-bce7-a597cc6f8288`）和 Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 是 Dashboard 添加 Secret 后生成，版本注释 `Add secret: SOULPRINT_API_KEY`；它不是 feature branch 代码部署。
+- 当前 feature branch HEAD `673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6` 已在 `cloudflare.config.ts` 声明 `SOULPRINT_API_KEY: bindings.secret()`。GitHub Actions `52059098868` success：163/163 tests、HTML build、Worker build、CF deploy dry-run 均通过。
+- Cloudflare Access 目前是 Worker-level Owner-only，能够保护整支 Worker；若开启 workers.dev，公开问卷和提交 API 也会被挡在 Access 后面。worker 的 workers.dev / Preview 仍 disabled，当前没有可调用的 HTTP 测试入口。
+- 目前没有部署 feature branch 代码，没有真实 AI provider 调用；Tigris 仍未做真实 Bucket 只读预检或合成对象验证，正式域名/DNS 仍未变更。
+
+### 后续门槛
+
+1. 先建立临时入口的 Access 设计：Owner-only 管理路径与参与者公开路径必须精确分离。Worker-level Access 目前覆盖全 Worker；需要按 Cloudflare hostname/path 规则为公开分享页面、静态资源和答卷 API 做最小范围的公开例外，管理 API 仍由 Access + 应用层 Owner allowlist 双重保护。
+2. Access 规则验证后，使用项目的 Cloudflare CLI `cf` 按 feature branch 的预构建产物部署；不要改用 `wrangler deploy`。部署后先验证健康状态和 Access 拒绝/放行边界，再调用 `POST /api/admin/ai/test` 做纯 `OK` 连接探针。
+3. 之后按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 完成只读 Bucket 预检；只有所有状态明确且测试前缀为空时，才进行合成对象验收。
+4. 朋友答题的正式入口、正式域名 `fishe.qzz.io`、DNS、Custom Domain 和任何公开流量发布仍需单独完成 Access / E2E 验收与授权。

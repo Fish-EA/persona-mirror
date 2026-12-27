@@ -537,3 +537,23 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 3. 确定受 Access 保护的临时开发 URL/入口，之后再部署 Worker；不能直接对外开无保护 workers.dev。
 4. 先只读检查 Tigris Bucket 设置，再按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 使用随机 prefix 和合成对象做真实验收。
 5. 最后解决 `qzz.io` Zone/DNS 的实际管理账户归属，再做正式域名/生产入口审批与完整 E2E。
+
+
+## 本轮交接更新：AI Secret 已接入（2026-12-27）
+
+### 已完成
+- Cloudflare Worker Production 环境已存在 `SOULPRINT_API_KEY`，只读 API 核验结果为 binding type `secret_text`；未读取 Secret 内容。
+- Dashboard 创建 Version 22 `47368013-9569-4391-bce7-a597cc6f8288`，Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 以 100% 流量指向它。注释是 `Add secret: SOULPRINT_API_KEY`，仅表示 Secret 更新产生新版本，不是 GitHub branch 代码部署。
+- 开发分支已在 `cloudflare.config.ts` 加入 `SOULPRINT_API_KEY: bindings.secret()`；最新 HEAD 为 `673b0e57b69b2dc30d0e4a1d5503a69fa66b56c6`。
+- CI run `52059098868` success：163/163 tests、独立 HTML 构建、Worker 构建、Cloudflare deploy dry-run 全部通过；dry-run 没有部署或改变流量。
+- Access 应用 `Persona Mirror - Development Worker` 当前绑定到 Worker 级目标，Owner-only allow。它保护所有路径，不是只保护后台。
+- Account workers.dev 子域已存在，但此 Worker 的 workers.dev 与 Preview 均关闭；当前没有 HTTP 入口，因此尚未运行真实 AI OK 探针。
+
+### 下一轮从这里继续
+1. 不重复询问 API Key；不要请求用户把密钥发到聊天。
+2. 先设计并验收 Access 路径分层：`/admin*` 与 `/api/admin/*` Owner-only；参与者路径只开放 `/s/*`、`/share/*`、`/api/share/*`，且必须确认其他路径仍被保护。不得把整个 Worker 设为公开 bypass。
+3. Access 规则确认后，再使用 `cf` 发布 feature branch 代码；`workers.dev` / Preview 需保持关闭，除非已确认临时入口受保护且得到单独授权。
+4. 有了 Owner 可达的受保护入口后，先访问健康检查，再运行无人物数据的 AI `OK` 探针；随后进入 Tigris 只读预检和随机合成前缀验收。
+5. 公开分享问卷属于首版核心流程，不能删除或延后；正式域名 `fishe.qzz.io` 和 DNS 保持最后单独审批。
+
+本轮没有部署新 Worker，没有启用 workers.dev / Preview，没有修改 DNS、Worker Route、Custom Domain、D1 或 Tigris，也没有读取任何 Secret 值。
