@@ -464,6 +464,26 @@ test("person object erasure handles a non-snapshot bucket and explicitly disable
   assert.equal(deleted.length, 2);
 });
 
+test("person object erasure fails closed on HTTP 200 responses with incomplete listings", async () => {
+  let deleteCalls = 0;
+  const result = await erasePersonStoredObjects({
+    env, personId: "p-incomplete-list",
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(url);
+      if (init.method === "HEAD") return new Response(null, { status: 200 });
+      if (init.method === "GET" && parsed.searchParams.get("list-type") === "2") {
+        return new Response("<ListBucketResult></ListBucketResult>", { status: 200 });
+      }
+      if (init.method === "DELETE") deleteCalls += 1;
+      return new Response(null, { status: 403 });
+    },
+    now: NOW,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "storage_object_listing_failed");
+  assert.equal(deleteCalls, 0);
+});
+
 test("person object erasure fails closed for forked buckets and ambiguous Soft Delete errors", async () => {
   const forked = await erasePersonStoredObjects({
     env, personId: "p-fork",
