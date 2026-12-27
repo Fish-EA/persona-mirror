@@ -11,6 +11,7 @@ function makeDb() {
     admins: [],
     people: [],
     profiles: [],
+    personaRevisions: [],
     evidence: [],
     evidenceRevisions: [],
     audits: [],
@@ -209,6 +210,14 @@ function makeDb() {
               maxRevisionNumber: revisions.length ? Math.max(...revisions.map((revision) => revision.revision_number)) : null,
             };
           }
+          if (sql.includes("SELECT revision_number AS revisionNumber FROM persona_revisions WHERE id = ?")) {
+            const revision = state.personaRevisions.find((item) => item.id === params[0]);
+            return revision ? { revisionNumber: revision.revision_number } : null;
+          }
+          if (sql.includes("FROM persona_profiles WHERE person_id = ? AND archived_at IS NULL")) {
+            const profile = state.profiles.find((item) => item.person_id === params[0] && !item.archived_at);
+            return profile ? { id: profile.id, currentRevisionId: profile.current_revision_id || null } : null;
+          }
           if (sql.includes("FROM evidence_items e") && sql.includes("e.person_id = ? AND e.id = ?")) {
             const row = state.evidence.find((item) => {
               const person = state.people.find((candidate) => candidate.id === item.person_id);
@@ -257,12 +266,18 @@ function makeDb() {
           }
           if (sql.includes("FROM persona_profiles pp LEFT JOIN persona_revisions pr")) {
             const profile = state.profiles.find((item) => item.person_id === params[0] && !item.archived_at);
-            return profile ? {
+            if (!profile) return null;
+            const revision = state.personaRevisions.find((item) => item.id === profile.current_revision_id);
+            return {
               profileId: profile.id, profileTitle: profile.title,
               currentRevisionId: profile.current_revision_id || null,
-              profileUpdatedAt: profile.updated_at, revisionNumber: null,
-              changeKind: null, portraitStyle: null, revisionCreatedAt: null, resultJson: null,
-            } : null;
+              profileUpdatedAt: profile.updated_at,
+              revisionNumber: revision?.revision_number ?? null,
+              changeKind: revision?.change_kind ?? null,
+              portraitStyle: revision?.portrait_style ?? null,
+              revisionCreatedAt: revision?.created_at ?? null,
+              resultJson: revision?.result_json ?? null,
+            };
           }
           if (sql.includes("FROM people p WHERE p.id = ?")) {
             const row = state.people.find((item) => item.id === params[0]);
@@ -272,6 +287,27 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM evidence_items e JOIN people p") &&
+              sql.includes("e.source_type = 'chat_text'") &&
+              sql.includes("lower(trim(e.speaker)) = lower(?)")) {
+            return {
+              results: state.evidence.filter((item) => {
+                const person = state.people.find((candidate) => candidate.id === item.person_id);
+                return item.person_id === params[0] && item.source_type === "chat_text" &&
+                  String(item.speaker || "").trim().toLowerCase() === String(params[1] || "").trim().toLowerCase() &&
+                  ["verified", "corrected"].includes(item.verification_state) && !item.deleted_at &&
+                  person && !person.archived_at && (person.erasure_status || "active") === "active";
+              }).sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+                .slice(0, 60).map((item) => ({
+                  id: item.id, speaker: item.speaker, excerpt: item.excerpt,
+                  occurredAt: item.occurred_at || null,
+                  verificationState: item.verification_state,
+                  revisionNumber: item.current_revision_number || 1,
+                  provenanceJson: item.provenance_json || "{}",
+                  createdAt: item.created_at,
+                })),
+            };
+          }
           if (sql.includes("GROUP BY trim(e.speaker)")) {
             const groups = new Map();
             for (const item of state.evidence) {
@@ -748,6 +784,15 @@ function makeDb() {
             }
           } else if (sql.startsWith("UPDATE admin_users SET last_login_at")) {
             state.writes += 1;
+          } else if (sql.startsWith("INSERT INTO persona_profiles")) {
+            const person = state.people.find((item) => item.id === params[1] && !item.archived_at &&
+              (item.erasure_status || "active") === "active");
+            const existing = state.profiles.some((item) => item.person_id === params[6] && !item.archived_at);
+            if (person && !existing) state.profiles.push({
+              id: params[0], person_id: params[1], title: "默认人格档案",
+              current_revision_id: null, created_at: params[2], updated_at: params[3], archived_at: null,
+            });
+            return { success: true, meta: { changes: person && !existing ? 1 : 0 } };
           } else if (sql.startsWith("INSERT INTO people")) {
             state.people.push({
               id: params[0],
@@ -813,6 +858,39 @@ function makeDb() {
                     created_by: params[5], created_at: params[6],
                   });
             }
+          } else if (sql.startsWith("INSERT INTO persona_revisions")) {
+            const profile = state.profiles.find((item) => item.id === params[11] &&
+              item.person_id === params[12] && !item.archived_at);
+            const person = profile && state.people.find((item) => item.id === profile.person_id &&
+              !item.archived_at && (item.erasure_status || "active") === "active");
+            if (profile && person) {
+              const revisionNumber = Math.max(0, ...state.personaRevisions
+                .filter((item) => item.profile_id === profile.id)
+                .map((item) => item.revision_number)) + 1;
+              state.personaRevisions.push({
+                id: params[0], profile_id: profile.id, revision_number: revisionNumber,
+                change_kind: params[1], summary: params[2], portrait_style: params[3],
+                full_prompt: params[4], compact_prompt: params[5], samples_json: params[6],
+                result_json: params[7], evidence_manifest_json: params[8],
+                created_by: params[9], created_at: params[10],
+              });
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          } else if (sql.startsWith("UPDATE persona_profiles SET title = ?")) {
+            const profile = state.profiles.find((item) => item.id === params[3] &&
+              item.person_id === params[4] && !item.archived_at);
+            const person = state.people.find((item) => item.id === params[5] &&
+              !item.archived_at && (item.erasure_status || "active") === "active");
+            const revision = state.personaRevisions.find((item) => item.id === params[6] &&
+              item.profile_id === params[3]);
+            if (profile && person && revision) {
+              profile.title = params[0];
+              profile.current_revision_id = params[1];
+              profile.updated_at = params[2];
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
           } else if (sql.startsWith("INSERT INTO audit_log") && sql.includes("SELECT ?, ?, ?, 'evidence_item'")) {
             state.audits.push({
               id: params[0], actor_id: params[1], action: params[2],
@@ -2421,6 +2499,141 @@ test("generation refuses an unconfigured AI key before reading or writing any ch
   assert.equal((await response.json()).error, "ai_not_configured");
   assert.equal(DB.state.profiles.length, 0);
   assert.equal(DB.state.audits.length, 0);
+});
+
+
+test("Worker generates, persists, reloads, and regenerates one unified Skill revision", async () => {
+  const DB = makeDb();
+  const personId = "person-generation-success";
+  DB.state.people.push({
+    id: personId, display_name: "测试人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-generation-success", person_id: personId, token_hash: "hidden",
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 2, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  DB.state.surveySubmissions.push({
+    id: "submission-generation-success", share_link_id: "share-generation-success",
+    answers_json: JSON.stringify({ tool: "soulprint", version: 2, mode: "quick", answers: completeQuickSurveyAnswers() }),
+    submitted_at: "2026-12-27T01:00:00.000Z",
+  });
+  DB.state.evidence.push(
+    {
+      id: "evidence-generation-verified", person_id: personId, source_type: "chat_text",
+      speaker: "本人", excerpt: "刚躺下，怎么了", context_text: "",
+      occurred_at: "2026-12-26T22:00:00.000Z", verification_state: "verified",
+      current_revision_number: 2, provenance_json: JSON.stringify({ filename: "chat.txt", lineStart: 12, lineEnd: 12 }),
+      created_at: "2026-12-27T01:10:00.000Z", updated_at: "2026-12-27T01:10:00.000Z", deleted_at: null,
+    },
+    {
+      id: "evidence-generation-friend", person_id: personId, source_type: "chat_text",
+      speaker: "朋友", excerpt: "朋友说的话", context_text: "",
+      verification_state: "verified", current_revision_number: 1, provenance_json: "{}",
+      created_at: "2026-12-27T01:11:00.000Z", updated_at: "2026-12-27T01:11:00.000Z", deleted_at: null,
+    },
+    {
+      id: "evidence-generation-unreviewed", person_id: personId, source_type: "chat_text",
+      speaker: "本人", excerpt: "未核验内容不应送出", context_text: "",
+      verification_state: "unreviewed", current_revision_number: 1, provenance_json: "{}",
+      created_at: "2026-12-27T01:12:00.000Z", updated_at: "2026-12-27T01:12:00.000Z", deleted_at: null,
+    },
+  );
+
+  const env = { ...envFor(DB), SOULPRINT_API_KEY: "test-only-secret" };
+  const url = "https://dev.example.test/api/admin/people/" + personId + "/generation";
+  const body = { targetSpeaker: "本人", portraitStyle: "faithful" };
+  const outputs = [
+    {
+      name: "测试人物",
+      tagline: "慢热但真诚",
+      keywords: ["慢热", "真诚"],
+      system_prompt: "你是测试人物。表达自然、诚恳，保留不确定性。".repeat(8),
+      compact_prompt: "你是测试人物，表达自然、诚恳。",
+      voice_samples: ["刚躺下，怎么了"],
+    },
+    {
+      name: "测试人物",
+      tagline: "第二版生成结果",
+      keywords: ["稳重"],
+      system_prompt: "你是测试人物的第二版。表达自然、诚恳，保留不确定性。".repeat(8),
+      compact_prompt: "第二版：你是测试人物，表达自然。",
+      voice_samples: ["第二版样例"],
+    },
+  ];
+  const originalFetch = globalThis.fetch;
+  let providerCalls = 0;
+  globalThis.fetch = async (input, init) => {
+    providerCalls += 1;
+    assert.equal(String(input), "https://api.deepseek.com/v1/chat/completions");
+    assert.equal(init.headers.Authorization, "Bearer test-only-secret");
+    const requestPayload = JSON.parse(init.body);
+    assert.match(requestPayload.messages[1].content, /<survey>/);
+    assert.match(requestPayload.messages[1].content, /<chat_evidence>/);
+    assert.match(requestPayload.messages[1].content, /刚躺下，怎么了/);
+    assert.doesNotMatch(requestPayload.messages[1].content, /朋友说的话|未核验内容不应送出/);
+    const output = outputs[providerCalls - 1];
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify(output) } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  const post = () => worker.fetch(new Request(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+    body: JSON.stringify(body),
+  }), env, ownerContext);
+  const get = () => worker.fetch(new Request(url), env, ownerContext);
+
+  try {
+    let response = await post();
+    assert.equal(response.status, 201);
+    let payload = await response.json();
+    assert.equal(payload.revisionNumber, 1);
+    assert.equal(payload.evidenceCount, 1);
+    assert.equal(payload.skill.tagline, outputs[0].tagline);
+    assert.equal(DB.state.profiles.length, 1);
+    assert.equal(DB.state.personaRevisions.length, 1);
+    assert.equal(DB.state.personaRevisions[0].change_kind, "initial");
+    assert.equal(DB.state.personaRevisions[0].full_prompt, outputs[0].system_prompt);
+
+    const manifest = JSON.parse(DB.state.personaRevisions[0].evidence_manifest_json);
+    assert.equal(manifest.surveySubmission.submissionId, "submission-generation-success");
+    assert.equal(manifest.chatEvidence.length, 1);
+    assert.equal(manifest.chatEvidence[0].evidenceId, "evidence-generation-verified");
+    assert.equal(manifest.chatEvidence[0].revisionNumber, 2);
+    assert.equal(manifest.chatEvidence[0].provenance.filename, "chat.txt");
+
+    const audit = DB.state.audits.find((item) => item.action === "persona.generate");
+    assert.ok(audit);
+    assert.doesNotMatch(audit.details_json, /刚躺下|本人|test-only-secret/);
+
+    response = await get();
+    assert.equal(response.status, 200);
+    payload = await response.json();
+    assert.equal(payload.currentSkill.revisionNumber, 1);
+    assert.equal(payload.currentSkill.result.tagline, outputs[0].tagline);
+
+    response = await post();
+    assert.equal(response.status, 201);
+    payload = await response.json();
+    assert.equal(payload.revisionNumber, 2);
+    assert.equal(DB.state.profiles.length, 1);
+    assert.equal(DB.state.personaRevisions.length, 2);
+    assert.deepEqual(DB.state.personaRevisions.map((item) => item.change_kind), ["initial", "regenerate"]);
+    assert.equal(DB.state.profiles[0].current_revision_id, DB.state.personaRevisions[1].id);
+
+    response = await get();
+    assert.equal(response.status, 200);
+    payload = await response.json();
+    assert.equal(payload.currentSkill.revisionNumber, 2);
+    assert.equal(payload.currentSkill.result.tagline, outputs[1].tagline);
+    assert.equal(providerCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("Owner admin bundle includes the unified Skill workflow and safe result controls", () => {
