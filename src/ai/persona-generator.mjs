@@ -42,6 +42,10 @@ export function resolvePersonaAIConfig(env = {}) {
   return { format, baseUrl, model, apiKey };
 }
 
+export function validateSurveyForGeneration(mode, answers) {
+  return engine.validateForGeneration(mode, answers);
+}
+
 export function personaAIStatus(env = {}) {
   try {
     const config = resolvePersonaAIConfig(env);

@@ -10,6 +10,10 @@ import { computeFileDeleteRetryDelayMs, getFileDeleteErrorCode, FILE_DELETE_RECO
 import { processPendingPersonErasure } from "./ingestion/person-erasure.mjs";
 import { getSurveyChapters, getSurveyQuestions, QUESTION_BANK_VERSION } from "./share/question-bank.mjs";
 import { SHARE_HTML, SHARE_CSS, SHARE_APP_JS } from "./share/assets.mjs";
+import { countSurveyAnswers } from "./share/question-bank.mjs";
+import {
+  PersonaGenerationError, generatePersonaResult, personaAIStatus, validateSurveyForGeneration,
+} from "./ai/persona-generator.mjs";
 
 // Tigris PUT requests are aborted after 15 minutes; the extra margin lets
 // cleanup and the D1 lease release finish before a retry considers it stale.
@@ -905,6 +909,353 @@ async function handlePublicShareApi(request, env, token) {
       return json({ ok: false, error: "share_link_unavailable" }, 410);
     }
     return json({ ok: false, error: "survey_submission_unavailable" }, 503);
+  }
+}
+
+
+function parseStoredSurvey(row) {
+  if (!row) return null;
+  try {
+    const stored = JSON.parse(row.answersJson);
+    if (!stored || !stored.answers || typeof stored.answers !== "object" || Array.isArray(stored.answers)) return null;
+    if (!["quick", "deep"].includes(row.surveyMode)) return null;
+    return {
+      id: row.id,
+      shareLinkId: row.shareLinkId,
+      surveyMode: row.surveyMode,
+      submittedAt: row.submittedAt,
+      answers: stored.answers,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadPersonGenerationStatus(env, personId) {
+  const person = await env.DB.prepare([
+    "SELECT id, display_name AS displayName, archived_at AS archivedAt,",
+    "erasure_status AS erasureStatus",
+    "FROM people WHERE id = ? LIMIT 1",
+  ].join(" ")).bind(personId).first();
+  if (!person) return null;
+
+  const [surveyRow, speakerResult, profileRow] = await Promise.all([
+    env.DB.prepare([
+      "SELECT ss.id, ss.answers_json AS answersJson, ss.submitted_at AS submittedAt,",
+      "ss.share_link_id AS shareLinkId, sl.survey_mode AS surveyMode",
+      "FROM survey_submissions ss JOIN share_links sl ON sl.id = ss.share_link_id",
+      "WHERE sl.person_id = ? ORDER BY ss.submitted_at DESC, ss.id DESC LIMIT 1",
+    ].join(" ")).bind(personId).first(),
+    env.DB.prepare([
+      "SELECT trim(e.speaker) AS speaker, COUNT(*) AS evidenceCount",
+      "FROM evidence_items e",
+      "WHERE e.person_id = ? AND e.source_type = 'chat_text'",
+      "AND e.verification_state IN ('verified','corrected') AND e.deleted_at IS NULL",
+      "AND length(trim(e.speaker)) > 0",
+      "GROUP BY trim(e.speaker) ORDER BY evidenceCount DESC, speaker COLLATE NOCASE ASC LIMIT 40",
+    ].join(" ")).bind(personId).all(),
+    env.DB.prepare([
+      "SELECT pp.id AS profileId, pp.title AS profileTitle,",
+      "pp.current_revision_id AS currentRevisionId, pp.updated_at AS profileUpdatedAt,",
+      "pr.revision_number AS revisionNumber, pr.change_kind AS changeKind,",
+      "pr.portrait_style AS portraitStyle, pr.created_at AS revisionCreatedAt,",
+      "pr.result_json AS resultJson",
+      "FROM persona_profiles pp LEFT JOIN persona_revisions pr ON pr.id = pp.current_revision_id",
+      "WHERE pp.person_id = ? AND pp.archived_at IS NULL",
+      "ORDER BY pp.updated_at DESC, pp.id DESC LIMIT 1",
+    ].join(" ")).bind(personId).first(),
+  ]);
+
+  const survey = parseStoredSurvey(surveyRow);
+  let surveyValidation = null;
+  if (survey) {
+    surveyValidation = validateSurveyForGeneration(survey.surveyMode, survey.answers);
+  }
+  let currentSkill = null;
+  if (profileRow?.profileId && profileRow.resultJson) {
+    try {
+      currentSkill = {
+        profileId: profileRow.profileId,
+        title: profileRow.profileTitle,
+        revisionId: profileRow.currentRevisionId,
+        revisionNumber: Number(profileRow.revisionNumber) || null,
+        changeKind: profileRow.changeKind || null,
+        portraitStyle: profileRow.portraitStyle || "faithful",
+        updatedAt: profileRow.revisionCreatedAt || profileRow.profileUpdatedAt,
+        result: JSON.parse(profileRow.resultJson),
+      };
+    } catch {
+      currentSkill = null;
+    }
+  }
+
+  return {
+    person,
+    ai: personaAIStatus(env),
+    survey: survey ? {
+      id: survey.id,
+      surveyMode: survey.surveyMode,
+      submittedAt: survey.submittedAt,
+      answeredCount: countSurveyAnswers(survey.surveyMode, survey.answers),
+      questionCount: getSurveyQuestions(survey.surveyMode).length,
+      validation: surveyValidation,
+    } : null,
+    speakerStats: (speakerResult.results || []).map((row) => ({
+      speaker: String(row.speaker || "").trim(),
+      evidenceCount: Number(row.evidenceCount) || 0,
+    })),
+    currentSkill,
+  };
+}
+
+function safeEvidenceProvenance(value) {
+  let source = {};
+  try { source = JSON.parse(value || "{}"); } catch { source = {}; }
+  const fields = [
+    "filename", "fileId", "sha256", "extractor", "format",
+    "recordIndex", "paragraphIndex", "chunkIndex", "lineStart", "lineEnd",
+    "charStart", "charEnd", "offsetSpace",
+  ];
+  const output = {};
+  for (const field of fields) {
+    const item = source[field];
+    if (typeof item === "string") output[field] = item.slice(0, field === "filename" ? 255 : 160);
+    else if (Number.isSafeInteger(item) && item >= 0) output[field] = item;
+  }
+  return output;
+}
+
+async function handlePersonGeneration(request, env, admin, url, personId) {
+  if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
+  if (request.method !== "GET" && request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
+  }
+  try {
+    const status = await loadPersonGenerationStatus(env, personId);
+    if (!status) return notFound();
+
+    if (request.method === "GET") {
+      return json({
+        ok: true,
+        ai: status.ai,
+        person: {
+          id: status.person.id,
+          displayName: status.person.displayName,
+          archivedAt: status.person.archivedAt,
+          erasureStatus: status.person.erasureStatus,
+        },
+        survey: status.survey,
+        speakerStats: status.speakerStats,
+        currentSkill: status.currentSkill,
+      });
+    }
+
+    if (!isSameOriginMutation(request, url)) {
+      return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+    }
+    if (status.person.archivedAt || status.person.erasureStatus !== "active") {
+      return json({ ok: false, error: "person_not_available_for_generation" }, 409);
+    }
+
+    const parsed = await readJsonBody(request, 4096);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.value;
+    const allowed = new Set(["targetSpeaker", "portraitStyle"]);
+    if (Object.keys(body).some((key) => !allowed.has(key))) {
+      return json({ ok: false, error: "unsupported_persona_generation_field" }, 400);
+    }
+    const targetSpeaker = typeof body.targetSpeaker === "string" ? body.targetSpeaker.trim() : "";
+    const portraitStyle = body.portraitStyle === undefined ? "faithful" : body.portraitStyle;
+    if (!targetSpeaker || targetSpeaker.length > 120) {
+      return json({ ok: false, error: "target_speaker_required" }, 400);
+    }
+    if (!["faithful", "soft", "drama"].includes(portraitStyle)) {
+      return json({ ok: false, error: "invalid_portrait_style" }, 400);
+    }
+    if (!status.survey) return json({ ok: false, error: "survey_submission_required" }, 409);
+    if (!status.survey.validation?.ok) {
+      return json({
+        ok: false,
+        error: "survey_answers_insufficient",
+        validationErrors: status.survey.validation?.errors || [],
+      }, 409);
+    }
+    const speaker = status.speakerStats.find((item) =>
+      item.speaker.toLocaleLowerCase() === targetSpeaker.toLocaleLowerCase()
+    );
+    if (!speaker) return json({ ok: false, error: "target_speaker_not_found" }, 400);
+    if (!status.ai.configured) return json({ ok: false, error: "ai_not_configured" }, 503);
+    if (!await consumeWriteLimit(env.DB, admin.id)) {
+      return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    }
+
+    const evidenceResult = await env.DB.prepare([
+      "SELECT e.id, e.speaker, e.excerpt, e.occurred_at AS occurredAt,",
+      "e.verification_state AS verificationState, e.current_revision_number AS revisionNumber,",
+      "e.provenance_json AS provenanceJson, e.created_at AS createdAt",
+      "FROM evidence_items e JOIN people p ON p.id = e.person_id",
+      "WHERE e.person_id = ? AND e.source_type = 'chat_text'",
+      "AND e.verification_state IN ('verified','corrected') AND e.deleted_at IS NULL",
+      "AND lower(trim(e.speaker)) = lower(?)",
+      "AND p.archived_at IS NULL AND p.erasure_status = 'active'",
+      "ORDER BY e.created_at DESC, e.id DESC LIMIT 60",
+    ].join(" ")).bind(personId, targetSpeaker).all();
+    const evidenceRows = (evidenceResult.results || []).slice().reverse();
+    if (!evidenceRows.length) {
+      return json({ ok: false, error: "verified_chat_evidence_required" }, 409);
+    }
+
+    const modelEvidence = [];
+    const manifestEvidence = [];
+    let characterBudget = 48000;
+    for (const row of evidenceRows) {
+      if (characterBudget <= 0) break;
+      const excerpt = String(row.excerpt || "").trim();
+      if (!excerpt) continue;
+      const safeExcerpt = excerpt.slice(0, Math.min(2400, characterBudget));
+      characterBudget -= safeExcerpt.length;
+      modelEvidence.push({
+        speaker: String(row.speaker || "").trim(),
+        occurredAt: row.occurredAt || null,
+        excerpt: safeExcerpt,
+      });
+      manifestEvidence.push({
+        evidenceId: row.id,
+        revisionNumber: Number(row.revisionNumber) || 1,
+        verificationState: row.verificationState,
+        speaker: String(row.speaker || "").trim(),
+        occurredAt: row.occurredAt || null,
+        provenance: safeEvidenceProvenance(row.provenanceJson),
+      });
+    }
+    if (!modelEvidence.length) {
+      return json({ ok: false, error: "verified_chat_evidence_required" }, 409);
+    }
+
+    const submissionRow = await env.DB.prepare([
+      "SELECT ss.id, ss.share_link_id AS shareLinkId, ss.answers_json AS answersJson,",
+      "ss.submitted_at AS submittedAt, sl.survey_mode AS surveyMode",
+      "FROM survey_submissions ss JOIN share_links sl ON sl.id = ss.share_link_id",
+      "WHERE ss.id = ? AND sl.person_id = ? LIMIT 1",
+    ].join(" ")).bind(status.survey.id, personId).first();
+    const survey = parseStoredSurvey(submissionRow);
+    if (!survey) return json({ ok: false, error: "survey_submission_unavailable" }, 409);
+    const validation = validateSurveyForGeneration(survey.surveyMode, survey.answers);
+    if (!validation.ok) {
+      return json({ ok: false, error: "survey_answers_insufficient", validationErrors: validation.errors }, 409);
+    }
+
+    const generated = await generatePersonaResult({
+      env,
+      mode: survey.surveyMode,
+      answers: survey.answers,
+      evidence: modelEvidence,
+      targetSpeaker,
+      portraitStyle,
+    });
+
+    const now = new Date().toISOString();
+    const candidateProfileId = crypto.randomUUID();
+    await env.DB.prepare([
+      "INSERT INTO persona_profiles (id, person_id, title, created_at, updated_at)",
+      "SELECT ?, ?, '默认人格档案', ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active')",
+      "AND NOT EXISTS (SELECT 1 FROM persona_profiles WHERE person_id = ? AND archived_at IS NULL)",
+    ].join(" ")).bind(
+      candidateProfileId, personId, now, now, personId, personId,
+    ).run();
+
+    const profile = await env.DB.prepare([
+      "SELECT id, current_revision_id AS currentRevisionId",
+      "FROM persona_profiles WHERE person_id = ? AND archived_at IS NULL",
+      "ORDER BY updated_at DESC, id DESC LIMIT 1",
+    ].join(" ")).bind(personId).first();
+    if (!profile) return json({ ok: false, error: "person_not_available_for_generation" }, 409);
+
+    const revisionId = crypto.randomUUID();
+    const auditId = crypto.randomUUID();
+    const resultJson = JSON.stringify(generated.result);
+    const evidenceManifest = {
+      version: 1,
+      surveySubmission: {
+        submissionId: survey.id,
+        shareLinkId: survey.shareLinkId,
+        surveyMode: survey.surveyMode,
+        submittedAt: survey.submittedAt,
+        answeredCount: validation.answered,
+      },
+      targetSpeaker,
+      chatEvidence: manifestEvidence,
+    };
+    const details = {
+      profileId: profile.id,
+      revisionId,
+      surveySubmissionId: survey.id,
+      chatEvidenceCount: manifestEvidence.length,
+      targetSpeaker,
+      provider: generated.provider,
+      model: generated.model,
+      portraitStyle,
+    };
+    const changeKind = profile.currentRevisionId ? "regenerate" : "initial";
+    const batch = await env.DB.batch([
+      env.DB.prepare([
+        "INSERT INTO persona_revisions (id, profile_id, revision_number, change_kind, summary,",
+        "portrait_style, full_prompt, compact_prompt, samples_json, result_json, evidence_manifest_json, created_by, created_at)",
+        "SELECT ?, pp.id,",
+        "(SELECT COALESCE(MAX(revision_number), 0) + 1 FROM persona_revisions WHERE profile_id = pp.id),",
+        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?",
+        "FROM persona_profiles pp JOIN people p ON p.id = pp.person_id",
+        "WHERE pp.id = ? AND pp.person_id = ? AND pp.archived_at IS NULL",
+        "AND p.archived_at IS NULL AND p.erasure_status = 'active'",
+      ].join(" ")).bind(
+        revisionId, changeKind, generated.result.tagline || "", portraitStyle,
+        generated.result.system_prompt, generated.result.compact_prompt,
+        JSON.stringify(generated.result.voice_samples || []), resultJson,
+        JSON.stringify(evidenceManifest), admin.id, now, profile.id, personId,
+      ),
+      env.DB.prepare([
+        "UPDATE persona_profiles SET title = ?, current_revision_id = ?, updated_at = ?",
+        "WHERE id = ? AND person_id = ? AND archived_at IS NULL",
+        "AND EXISTS (SELECT 1 FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active')",
+        "AND EXISTS (SELECT 1 FROM persona_revisions WHERE id = ? AND profile_id = persona_profiles.id)",
+      ].join(" ")).bind(
+        generated.result.name || "默认人格档案", revisionId, now,
+        profile.id, personId, personId, revisionId,
+      ),
+      env.DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, ?, 'persona.generate', 'person', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM persona_revisions WHERE id = ?)",
+        "AND EXISTS (SELECT 1 FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active')",
+      ].join(" ")).bind(
+        auditId, admin.id, personId, JSON.stringify(details), now, revisionId, personId,
+      ),
+    ]);
+    if (Number(batch?.[0]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: "person_not_available_for_generation" }, 409);
+    }
+
+    const revision = await env.DB.prepare(
+      "SELECT revision_number AS revisionNumber FROM persona_revisions WHERE id = ? LIMIT 1",
+    ).bind(revisionId).first();
+    return json({
+      ok: true,
+      warning: generated.warning || "",
+      provider: generated.provider,
+      model: generated.model,
+      evidenceCount: manifestEvidence.length,
+      revisionNumber: Number(revision?.revisionNumber) || null,
+      skill: generated.result,
+    }, 201);
+  } catch (error) {
+    if (error instanceof PersonaGenerationError) {
+      return json({ ok: false, error: error.code, ...(error.details || {}) }, error.status);
+    }
+    if (String(error?.message || "").includes("person erasure is pending")) {
+      return json({ ok: false, error: "person_not_available_for_generation" }, 409);
+    }
+    return json({ ok: false, error: "persona_generation_unavailable" }, 503);
   }
 }
 
@@ -2322,6 +2673,10 @@ async function handleAdmin(request, env, ctx, url) {
   }
 
   const segments = path.split("/");
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "generation") {
+    return handlePersonGeneration(request, env, admin, url, segments[4]);
+  }
   if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "submissions") {
     return handlePersonSubmissions(request, env, admin, segments[4]);
