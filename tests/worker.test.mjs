@@ -1752,7 +1752,7 @@ test("person erasure freeze is Owner-only, explicit, idempotent, and stops activ
   assert.equal(DB.state.importJobs[1].lease_token, null);
   assert.equal(DB.state.importJobs[2].status, "queued");
   assert.ok(DB.state.shareLinks[0].revoked_at);
-  assert.equal(DB.state.shareLinks[1].revoked_at, undefined);
+  assert.equal(DB.state.shareLinks[1].revoked_at, null);
 
   response = await post(ownerContext, { confirmation: "ERASE_PERSON_DATA" });
   assert.equal(response.status, 202);
