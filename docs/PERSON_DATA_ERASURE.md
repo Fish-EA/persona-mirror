@@ -303,13 +303,13 @@
 - 进入 pending 后，人物在列表中显示“彻底清理中”；详情页禁用名称/备注编辑，隐藏导入与证据工作区；可执行操作只剩清理状态刷新，页面仍显示人物标题、ID 和已有汇总数字，便于 Owner 确认当前档案，并禁用名称/备注编辑，隐藏导入与证据工作区。
 - 状态检查仍返回 pending 时，界面明确表示“尚未完成”，不把持续待处理误报为成功或失败；档案 404 时关闭详情并刷新列表，告知活动档案已移除。
 - 根据政策 A，清理完成后不保存逐人完成回执，因此界面不会保留逐人“已完成”历史卡片。长期 pending 也不保存逐人错误详情；当前只能提示尚未完成，匿名化运维诊断仍待设计。
-- 前端/Worker 管理页检查覆盖 Owner identity gate、确认短语、清理状态入口、HTML/CSS 结构和脚本语法；提交 `edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390` 的 run `52034612458` 与最新分支 HEAD 的 run `52034715127` 均 completed/success。最新 run 日志确认 120/120 tests pass、0 failed、0 skipped，独立 HTML build 成功。这里不是浏览器真实点击 E2E。
+- 前端/Worker 管理页检查覆盖 Owner identity gate、确认短语、清理状态入口、HTML/CSS 结构和脚本语法；提交 `edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390` 的 run `52034612458` 与最新分支 HEAD 的 run `52035474973` 均 completed/success。最新 run 日志确认 120/120 tests pass、0 failed、0 skipped，独立 HTML build 成功。这里不是浏览器真实点击 E2E。
 - 本次仅提交代码与文档：没有 apply migration 0006、部署 Worker、向真实 Tigris 发请求、删除真实对象或人物资料，也没有改 DNS / 路由。声音采样相关文件仍未修改。
 
 
 ## 9. 最新分支与 CI 复核（2026-12-27）
 
-- 当前 `feature/cloud-foundation` HEAD：`338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`。
-- GitHub Actions run `52034715127` 对应该 HEAD，completed / success；日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。
+- 当前 `feature/cloud-foundation` HEAD：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`。
+- GitHub Actions run `52035474973` 对应该 HEAD，completed / success；日志确认 `npm test` 120/120 通过、0 fail、0 skipped，`npm run build` 成功（`dist/soulprint.html`）。
 - 这轮检查未发现 Worker / 迁移 / 存储核心代码被误改；最近代码变更集中在管理资源、Worker 管理页断言与进度文档。
 - CI 对管理 UI 的检查是脚本内容断言、JavaScript 语法解析和 HTML/CSS 结构断言；没有真实浏览器交互测试，也没有真实 Tigris / D1 / Worker 部署验证。
