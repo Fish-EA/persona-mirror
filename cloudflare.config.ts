@@ -17,6 +17,7 @@ export default defineConfig({
       }),
       ADMIN_OWNER_EMAIL: bindings.secret(),
       ADMIN_EMAIL_ALLOWLIST: bindings.secret(),
+      SOULPRINT_API_KEY: bindings.secret(),
       STORAGE_PROVIDER: bindings.secret(),
       STORAGE_BUCKET: bindings.secret(),
       STORAGE_ENDPOINT: bindings.secret(),
