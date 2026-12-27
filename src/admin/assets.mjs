@@ -693,6 +693,26 @@ export const ADMIN_JS = String.raw`(() => {
     container.append(metric);
   }
 
+  function renderErasureStatus(person) {
+    const pending = person.erasureStatus === "pending";
+    const archived = !!person.archivedAt;
+    $("#erase-section").hidden = !state.isOwner;
+    $("#erase-status").className = "erase-status" + (pending ? " pending" : "");
+    $("#erase-button").hidden = pending || !state.isOwner;
+    $("#erase-check-button").hidden = !pending || !state.isOwner;
+    $("#erase-button").disabled = state.erasureSubmitting;
+    $("#erase-status").textContent = pending
+      ? "清理申请已登记。人物写入已冻结，已有分享链接已撤销，排队或运行中的导入任务已取消。后台会分批清理原始对象及版本，再清除人物关联数据；在完成前此人物会保持冻结。登记时间：" + formatDate(person.erasureRequestedAt) + "。"
+      : "尚未申请清理。此操作不可逆，会删除此人物的活动资料；备份、平台日志及外部服务副本不保证同时消失。";
+    $("#detail-name").disabled = pending;
+    $("#detail-notes").disabled = pending;
+    $("#save-button").hidden = archived || pending;
+    $("#archive-button").hidden = archived || pending;
+    $(".profile-section").hidden = pending;
+    $(".import-section").hidden = pending;
+    $(".evidence-section").hidden = pending;
+  }
+
   async function openPerson(id) {
     try {
       const result = await api("/api/admin/people/" + encodeURIComponent(id));
@@ -722,10 +742,8 @@ export const ADMIN_JS = String.raw`(() => {
         });
       }
 
-      const archived = !!result.person.archivedAt;
-      $("#archive-button").hidden = archived;
       $("#archive-button").textContent = "归档人物";
-      $("#save-button").hidden = archived;
+      renderErasureStatus(result.person);
       state.evidenceQuery = "";
       state.evidenceState = "";
       state.evidenceTotal = Number(result.evidenceSummary.total || 0);
@@ -733,8 +751,13 @@ export const ADMIN_JS = String.raw`(() => {
       $("#evidence-state-filter").value = "";
       $("#evidence-count").textContent = state.evidenceTotal + " 条";
       detailDialog.showModal();
-      loadEvidence(true);
-      loadImports(true);
+      if (result.person.erasureStatus === "pending") {
+        state.evidence = [];
+        state.importJobs = [];
+      } else {
+        loadEvidence(true);
+        loadImports(true);
+      }
     } catch (error) {
       toast(error.message, true);
     }
