@@ -23,13 +23,12 @@ export async function finalizePersonErasure(DB, personId, now = new Date().toISO
   const prefix = "people/" + personId + "/";
   const batch = await DB.batch([
     statement(DB, [
-      "INSERT INTO person_erasure_metrics (singleton, completed_count, updated_at)",
-      "SELECT 'global', 1, ? WHERE EXISTS (",
+      "INSERT INTO person_erasure_metrics (singleton, completed_count)",
+      "SELECT 'global', 1 WHERE EXISTS (",
       "SELECT 1 FROM people WHERE id = ? AND erasure_status = 'pending'",
       ") ON CONFLICT(singleton) DO UPDATE SET",
-      "completed_count = person_erasure_metrics.completed_count + 1,",
-      "updated_at = excluded.updated_at",
-    ].join(" "), now, personId),
+      "completed_count = person_erasure_metrics.completed_count + 1",
+    ].join(" "), personId),
 
     // Keep this first: audit deletion triggers resolve ownership through the
     // people / evidence / job / file / profile / storage rows below.
