@@ -432,3 +432,15 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 新增 migration 0007：share_links.survey_mode（quick / deep，既有记录默认 deep），仅在 Git 分支新增，未在真实 D1 apply。
 - 人物详情支持选择问卷版本、有效期、次数上限、查看状态和撤销。页面明确提醒公开访问入口未完成前不要发送链接。
 - 公开 /s/:token 页面、公开答卷 API、Owner 查看答卷、统一 Skill 生成均未实现。
+
+
+## 18. 公开问卷与答卷提交（开发分支）
+
+- 新增 `src/share/question-bank.mjs`，直接加载 `public/questions.js` 原始题库；按原版 `depth` 规则生成 quick/deep 两个模式。CI 验证 quick 52 题、deep 204 题。
+- 新增公开页面 `/s/:token` 及同源静态资源；保留原版问卷题目、控件、章节导航和样式，但不加载原版 AI 设置、声音采样、浏览器本地答卷存储或结果生成逻辑。
+- 公开 API：`GET /api/share/:token` 返回对应问卷数据；`POST /api/share/:token` 校验答案结构、题目 ID、选项、量表、多选上限和必答题，再保存原始结构化答卷。
+- 提交使用单条条件式 INSERT SELECT，在数据库内再次检查撤销、过期、人物 active 状态和剩余提交次数；并发竞争最后一个名额时只能成功一次。
+- 新提交记录采用原版导出格式（tool/version/mode/exportedAt/answers），经 share_link_id 归属人物；不接受浏览器传入 person_id。
+- 人物详情后台新增 Owner-only 答卷读取接口，附带原题目标签，供后台答卷面板展示。
+- 公开页加入提交知情说明与同意勾选；回答在提交前只存在于当前页面内存，不写 localStorage/sessionStorage。
+- 代码分支和隔离测试通过不代表公开服务已上线；migration 0007 尚未 apply，Worker 未部署，域名未绑定。用户正式域名 fishe.qzz.io 仍未被触碰。

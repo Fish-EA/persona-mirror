@@ -349,3 +349,14 @@
 - Token 为 256-bit 随机值，D1 只存 SHA-256 hash，原始 token 只创建时返回一次，审计和列表不含 token/hash。
 - 新增 migration 0007 增加 share_links.survey_mode；未在真实 D1 apply，Worker 未部署。
 - /s/:token 公共访问页和公开答卷提交 API 尚未接入，因此当前生成的链接不可发给参与者。
+
+
+## 公开问卷与答卷提交（开发分支）
+
+- 公开页面 `/s/:token` 使用原始 `public/questions.js` 题库和 `public/styles.css` 样式；按原版深度规则筛选，验证目标为速写版 52 题、深描版 204 题、七章节。公开页面不载入 AI 设置、模型密钥、声音采样或本地答卷存储。
+- `GET /api/share/:token` 验证 share token、撤销、有效期、人物状态和提交次数，且不返回人物 ID/姓名。
+- `POST /api/share/:token` 服务端验证答案题目 ID、选项、文本长度、量表、多选上限和必答题；使用条件式单条 INSERT SELECT 再次原子校验分享状态和次数上限。
+- 新答卷按原版结构化导出形态保存于 survey_submissions.answers_json；通过 share_link_id 关联人物。
+- 新增 Owner-only 答卷读取接口，返回原题目标签和回答内容；后台展示待接入。
+- 所有实现仅位于 feature/cloud-foundation；migration 0007 未在真实 D1 apply，Worker 未部署，正式域名未绑定。
+

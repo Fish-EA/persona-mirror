@@ -8,6 +8,8 @@ import { computeImportRetryDelayMs, createImportLeaseExpiry, isValidImportLeaseT
 import { extractImportJob, persistImportJobEvidence, recordImportProcessingFailure } from "./ingestion/processor.mjs";
 import { computeFileDeleteRetryDelayMs, getFileDeleteErrorCode, FILE_DELETE_RECOVERY_BATCH_SIZE } from "./ingestion/deletions.mjs";
 import { processPendingPersonErasure } from "./ingestion/person-erasure.mjs";
+import { getSurveyChapters, getSurveyQuestions, QUESTION_BANK_VERSION } from "./share/question-bank.mjs";
+import { SHARE_HTML, SHARE_CSS, SHARE_APP_JS } from "./share/assets.mjs";
 
 // Tigris PUT requests are aborted after 15 minutes; the extra margin lets
 // cleanup and the D1 lease release finish before a retry considers it stale.
@@ -744,6 +746,222 @@ async function handlePersonShareLinks(request, env, admin, url, personId) {
     return json({ ok: false, error: "database_write_failed" }, 503);
   }
 }
+
+function isShareToken(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+function isShareAvailable(link, now) {
+  if (!link || link.revokedAt || link.archivedAt || link.erasureStatus !== "active") return false;
+  if (link.expiresAt && Date.parse(link.expiresAt) <= Date.parse(now)) return false;
+  if (!["quick", "deep"].includes(link.surveyMode)) return false;
+  return Number(link.submissionCount || 0) < Number(link.maxSubmissions || 1);
+}
+
+async function readPublicShareContext(DB, tokenHash) {
+  return DB.prepare([
+    "SELECT sl.id, sl.survey_mode AS surveyMode, sl.permission,",
+    "sl.expires_at AS expiresAt, sl.revoked_at AS revokedAt,",
+    "sl.max_submissions AS maxSubmissions,",
+    "p.archived_at AS archivedAt, p.erasure_status AS erasureStatus,",
+    "(SELECT COUNT(*) FROM survey_submissions ss WHERE ss.share_link_id = sl.id) AS submissionCount",
+    "FROM share_links sl JOIN people p ON p.id = sl.person_id",
+    "WHERE sl.token_hash = ? LIMIT 1",
+  ].join(" ")).bind(tokenHash).first();
+}
+
+function validatePublicSurveyAnswers(mode, answers) {
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
+    return { ok: false, error: "invalid_survey_answers" };
+  }
+  const questions = getSurveyQuestions(mode);
+  const questionMap = new Map(questions.map((question) => [question.id, question]));
+  const keys = Object.keys(answers);
+  if (keys.length > questions.length || keys.some((key) => !questionMap.has(key))) {
+    return { ok: false, error: "survey_answer_contains_unknown_question" };
+  }
+
+  const normalized = Object.create(null);
+  for (const key of keys) {
+    const question = questionMap.get(key);
+    const value = answers[key];
+    if (value === null || value === undefined) continue;
+
+    if (question.type === "single") {
+      if (value === "") continue;
+      if (typeof value !== "string" || !question.options.includes(value)) {
+        return { ok: false, error: "invalid_single_choice_answer" };
+      }
+      normalized[key] = value;
+      continue;
+    }
+
+    if (question.type === "multi") {
+      if (!Array.isArray(value) || value.length > question.maxSelect ||
+          value.some((item) => typeof item !== "string" || !question.options.includes(item)) ||
+          new Set(value).size !== value.length) {
+        return { ok: false, error: "invalid_multiple_choice_answer" };
+      }
+      if (value.length) normalized[key] = value;
+      continue;
+    }
+
+    if (question.type === "scale") {
+      if (!Number.isInteger(value) || value < 1 || value > 5) {
+        return { ok: false, error: "invalid_scale_answer" };
+      }
+      normalized[key] = value;
+      continue;
+    }
+
+    if (question.type === "textarea" || question.type === "text") {
+      const maximum = Number(question.maxLength) || 400;
+      if (typeof value !== "string" || value.length > maximum) {
+        return { ok: false, error: "invalid_text_answer" };
+      }
+      if (value.trim()) normalized[key] = value;
+      continue;
+    }
+
+    return { ok: false, error: "unsupported_survey_question_type" };
+  }
+
+  for (const question of questions) {
+    if (question.required && (typeof normalized[question.id] !== "string" ||
+        !normalized[question.id].trim())) {
+      return { ok: false, error: "required_survey_answer_missing" };
+    }
+  }
+  return { ok: true, answers: normalized };
+}
+
+async function handlePublicShareApi(request, env, token) {
+  if (!isShareToken(token)) return notFound();
+  if (request.method !== "GET" && request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
+  }
+
+  try {
+    const tokenHash = await hashShareToken(token);
+    const now = new Date().toISOString();
+    const link = await readPublicShareContext(env.DB, tokenHash);
+    if (!link || !["survey_only", "survey_and_initial_result"].includes(link.permission)) return notFound();
+    if (!isShareAvailable(link, now)) {
+      return json({ ok: false, error: "share_link_unavailable" }, 410);
+    }
+
+    if (request.method === "GET") {
+      const chapters = getSurveyChapters(link.surveyMode);
+      const questions = chapters.reduce((items, chapter) => items.concat(chapter.questions), []);
+      return json({
+        ok: true,
+        surveyMode: link.surveyMode,
+        questionCount: questions.length,
+        requiredCount: questions.filter((question) => question.required).length,
+        chapters,
+      });
+    }
+
+    const url = new URL(request.url);
+    if (!isSameOriginMutation(request, url)) {
+      return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+    }
+    const body = await readJsonBody(request, 96 * 1024);
+    if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+    if (Object.keys(body.value).some((key) => key !== "answers")) {
+      return json({ ok: false, error: "unsupported_survey_submission_field" }, 400);
+    }
+    const validated = validatePublicSurveyAnswers(link.surveyMode, body.value.answers);
+    if (!validated.ok) return json({ ok: false, error: validated.error }, 400);
+
+    const submittedAt = new Date().toISOString();
+    const answersJson = JSON.stringify({
+      tool: "soulprint",
+      version: QUESTION_BANK_VERSION,
+      mode: link.surveyMode,
+      exportedAt: submittedAt,
+      answers: validated.answers,
+    });
+    // A single conditional INSERT is the final authority for max_submissions.
+    // Even concurrent requests must re-check the quota inside the write statement.
+    const result = await env.DB.prepare([
+      "INSERT INTO survey_submissions (id, share_link_id, answers_json, submitted_at)",
+      "SELECT ?, sl.id, ?, ? FROM share_links sl",
+      "JOIN people p ON p.id = sl.person_id",
+      "WHERE sl.token_hash = ? AND sl.permission IN ('survey_only','survey_and_initial_result')",
+      "AND sl.revoked_at IS NULL AND (sl.expires_at IS NULL OR sl.expires_at > ?)",
+      "AND p.archived_at IS NULL AND p.erasure_status = 'active'",
+      "AND (SELECT COUNT(*) FROM survey_submissions ss WHERE ss.share_link_id = sl.id) < sl.max_submissions",
+    ].join(" ")).bind(
+      crypto.randomUUID(), answersJson, submittedAt, tokenHash, submittedAt,
+    ).run();
+
+    if (Number(result?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: "share_link_unavailable" }, 410);
+    }
+    return json({ ok: true, submittedAt }, 201);
+  } catch (error) {
+    if (String(error?.message || "").includes("person erasure is pending")) {
+      return json({ ok: false, error: "share_link_unavailable" }, 410);
+    }
+    return json({ ok: false, error: "survey_submission_unavailable" }, 503);
+  }
+}
+
+async function handlePersonSubmissions(request, env, admin, personId) {
+  if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
+  if (request.method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET" });
+  try {
+    const person = await env.DB.prepare(
+      "SELECT id, erasure_status AS erasureStatus FROM people WHERE id = ? LIMIT 1",
+    ).bind(personId).first();
+    if (!person) return notFound();
+    if (person.erasureStatus === "pending") {
+      return json({ ok: false, error: "person_erasure_in_progress" }, 409);
+    }
+    const result = await env.DB.prepare([
+      "SELECT ss.id, ss.answers_json AS answersJson, ss.submitted_at AS submittedAt,",
+      "sl.survey_mode AS surveyMode",
+      "FROM survey_submissions ss JOIN share_links sl ON sl.id = ss.share_link_id",
+      "WHERE sl.person_id = ? ORDER BY ss.submitted_at DESC, ss.id DESC LIMIT 50",
+    ].join(" ")).bind(personId).all();
+    const submissions = (result.results || []).map((row) => {
+      const parsed = JSON.parse(row.answersJson);
+      return {
+        id: row.id,
+        surveyMode: row.surveyMode,
+        submittedAt: row.submittedAt,
+        answers: parsed && parsed.answers && typeof parsed.answers === "object" ? parsed.answers : {},
+      };
+    });
+    const labels = {
+      quick: getSurveyQuestions("quick").map((question) => ({ id: question.id, label: question.label })),
+      deep: getSurveyQuestions("deep").map((question) => ({ id: question.id, label: question.label })),
+    };
+    return json({ ok: true, submissions, questionLabels: labels });
+  } catch {
+    return json({ ok: false, error: "survey_submissions_unavailable" }, 503);
+  }
+}
+
+const SHARE_PAGE_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
+
+function serveShareAsset(body, contentType, request) {
+  const headers = new Headers(SHARE_PAGE_HEADERS);
+  headers.set("Content-Type", contentType);
+  if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+  return new Response(body, { status: 200, headers });
+}
+
 async function handlePersonShareRevoke(request, env, admin, url, personId, shareId) {
   if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
   if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
@@ -2104,6 +2322,10 @@ async function handleAdmin(request, env, ctx, url) {
   }
 
   const segments = path.split("/");
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" &&
+      segments[3] === "people" && segments[4] && segments[5] === "submissions") {
+    return handlePersonSubmissions(request, env, admin, segments[4]);
+  }
   if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" && segments[3] === "people" && segments[4] && segments[5] === "shares" && segments[6] && segments[7] === "revoke") {
     return handlePersonShareRevoke(request, env, admin, url, segments[4], segments[6]);
   }
@@ -2231,7 +2453,31 @@ export default {
       return handleAdmin(request, env, ctx, url);
     }
 
-    // All public sharing, AI, and object-storage routes remain disabled.
+    if (url.pathname.startsWith("/api/share/")) {
+      const segments = url.pathname.split("/");
+      if (segments.length !== 4 || segments[1] !== "api" || segments[2] !== "share") return notFound();
+      return handlePublicShareApi(request, env, segments[3]);
+    }
+
+    if (url.pathname.startsWith("/s/")) {
+      const segments = url.pathname.split("/");
+      if (segments.length !== 3 || !isShareToken(segments[2])) return notFound();
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, HEAD" });
+      }
+      return serveShareAsset(SHARE_HTML, "text/html; charset=utf-8", request);
+    }
+
+    if (url.pathname === "/share/styles.css" || url.pathname === "/share/app.js") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, HEAD" });
+      }
+      return url.pathname === "/share/styles.css"
+        ? serveShareAsset(SHARE_CSS, "text/css; charset=utf-8", request)
+        : serveShareAsset(SHARE_APP_JS, "text/javascript; charset=utf-8", request);
+    }
+
+    // Public AI and object-storage routes remain disabled.
     return notFound();
   },
 };

@@ -4,6 +4,7 @@ import { Script } from "node:vm";
 import { createHash } from "node:crypto";
 import worker from "../src/worker.mjs";
 import { ADMIN_JS } from "../src/admin/assets.mjs";
+import { getSurveyQuestions } from "../src/share/question-bank.mjs";
 
 function makeDb() {
   const state = {
@@ -103,6 +104,22 @@ function makeDb() {
               status: job.status, attempts: job.attempts, maxAttempts: job.max_attempts,
               leaseExpiresAt: job.lease_expires_at, createdAt: job.created_at, startedAt: job.started_at,
             } : null;
+          }
+          if (sql.includes("FROM share_links sl JOIN people p") && sql.includes("WHERE sl.token_hash = ?")) {
+            const link = state.shareLinks.find((item) => item.token_hash === params[0]);
+            const person = link && state.people.find((item) => item.id === link.person_id);
+            if (!link || !person) return null;
+            return {
+              id: link.id, surveyMode: link.survey_mode, permission: link.permission,
+              expiresAt: link.expires_at || null, revokedAt: link.revoked_at || null,
+              maxSubmissions: link.max_submissions, archivedAt: person.archived_at || null,
+              erasureStatus: person.erasure_status || "active",
+              submissionCount: state.surveySubmissions.filter((item) => item.share_link_id === link.id).length,
+            };
+          }
+          if (sql.includes("SELECT id, erasure_status AS erasureStatus FROM people WHERE id = ? LIMIT 1")) {
+            const row = state.people.find((item) => item.id === params[0]);
+            return row ? { id: row.id, erasureStatus: row.erasure_status || "active" } : null;
           }
           if (sql.includes("FROM share_links WHERE id = ? AND person_id = ?")) {
             const row = state.shareLinks.find((item) => item.id === params[0] && item.person_id === params[1]);
@@ -226,6 +243,18 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM survey_submissions ss JOIN share_links sl") && sql.includes("WHERE sl.person_id = ?")) {
+            return {
+              results: state.surveySubmissions.filter((submission) => {
+                const link = state.shareLinks.find((item) => item.id === submission.share_link_id);
+                return link && link.person_id === params[0];
+              }).sort((a, b) => b.submitted_at.localeCompare(a.submitted_at)).map((submission) => {
+                const link = state.shareLinks.find((item) => item.id === submission.share_link_id);
+                return { id: submission.id, answersJson: submission.answers_json,
+                  submittedAt: submission.submitted_at, surveyMode: link.survey_mode };
+              }),
+            };
+          }
           if (sql.includes("FROM share_links sl") && sql.includes("WHERE sl.person_id = ?")) {
             return { results: state.shareLinks.filter((item) => item.person_id === params[0])
               .sort((a, b) => b.created_at.localeCompare(a.created_at)).map((item) => ({
@@ -612,6 +641,19 @@ function makeDb() {
               id: params[0], job_id: params[1], event_type: "upload_completed",
               details_json: params[2], created_by: params[3], created_at: params[4],
             });
+          } else if (sql.startsWith("INSERT INTO survey_submissions") && sql.includes("SELECT ?, sl.id")) {
+            const link = state.shareLinks.find((item) => item.token_hash === params[3]);
+            const person = link && state.people.find((item) => item.id === link.person_id);
+            const count = link ? state.surveySubmissions.filter((item) => item.share_link_id === link.id).length : 0;
+            const valid = link && person && !link.revoked_at && !person.archived_at &&
+              (person.erasure_status || "active") === "active" &&
+              (!link.expires_at || link.expires_at > params[4]) &&
+              ["survey_only", "survey_and_initial_result"].includes(link.permission) &&
+              count < Number(link.max_submissions || 1);
+            if (valid) state.surveySubmissions.push({
+              id: params[0], share_link_id: link.id, answers_json: params[1], submitted_at: params[2],
+            });
+            return { success: true, meta: { changes: valid ? 1 : 0 } };
           } else if (sql.startsWith("INSERT INTO share_links")) {
             state.shareLinks.push({ id: params[0], person_id: params[1], token_hash: params[2], permission: "survey_only",
               survey_mode: params[3], expires_at: params[4], max_submissions: params[5], created_by: params[6],
@@ -1983,8 +2025,250 @@ test("share-link management is Owner-only and erasure-pending people cannot rece
   assert.equal(DB.state.shareLinks.length, 0);
 });
 
+
+test("the shared question bank remains the original 52-question / 204-question design", () => {
+  assert.equal(getSurveyQuestions("quick").length, 52);
+  assert.equal(getSurveyQuestions("deep").length, 204);
+  assert.equal(getSurveyQuestions("quick").filter((question) => question.required).length, 1);
+});
+
+test("public share page uses same-origin assets and blocks indexing, framing, and sensor permissions", async () => {
+  const token = "a".repeat(64);
+  const page = await worker.fetch(new Request("https://dev.example.test/s/" + token), envFor(makeDb()), {});
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.equal(page.headers.get("x-robots-tag"), "noindex, nofollow");
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  const html = await page.text();
+  assert.match(html, /\/share\/styles\.css/);
+  assert.match(html, /\/share\/app\.js/);
+  assert.doesNotMatch(html, /engine-drawer|voice-studio|api-key/i);
+
+  const script = await worker.fetch(new Request("https://dev.example.test/share/app.js"), envFor(makeDb()), {});
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get("content-type"), /javascript/);
+  const source = await script.text();
+  assert.match(source, /share-consent/);
+  assert.match(source, /choose-multi/);
+  assert.doesNotMatch(source, /localStorage|sessionStorage|apiKey|voice-studio/i);
+});
+
+test("public share lookup returns the correct original chapter and question set without exposing person identity", async () => {
+  const DB = makeDb();
+  const token = "b".repeat(64);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  DB.state.people.push({
+    id: "private-person-1", display_name: "不应公开的人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-quick", person_id: "private-person-1", token_hash: tokenHash,
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 2, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/share/" + token), envFor(DB), {},
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.surveyMode, "quick");
+  assert.equal(body.questionCount, 52);
+  assert.equal(body.chapters.length, 7);
+  assert.equal(body.chapters[0].questions[0].id, "name");
+  assert.ok(!JSON.stringify(body).includes("private-person-1"));
+  assert.ok(!JSON.stringify(body).includes("不应公开的人物"));
+  assert.ok(!JSON.stringify(body).includes(token));
+});
+
+test("public survey submission validates original question types and writes within share-link limits", async () => {
+  const DB = makeDb();
+  const token = "c".repeat(64);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  DB.state.people.push({
+    id: "private-person-submit", display_name: "私有人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-submit", person_id: "private-person-submit", token_hash: tokenHash,
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 1, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  const endpoint = "https://dev.example.test/api/share/" + token;
+  const headers = { "Content-Type": "application/json", Origin: "https://dev.example.test" };
+
+  let response = await worker.fetch(new Request(endpoint, {
+    method: "POST", headers, body: JSON.stringify({ answers: { id_threeWords: ["嘴硬心软", "慢热"] } }),
+  }), envFor(DB), {});
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "required_survey_answer_missing");
+
+  response = await worker.fetch(new Request(endpoint, {
+    method: "POST", headers, body: JSON.stringify({
+      answers: { name: "鱼鱼", id_threeWords: ["嘴硬心软", "慢热"], id_confidence: 4 },
+    }),
+  }), envFor(DB), {});
+  assert.equal(response.status, 201);
+  assert.equal(DB.state.surveySubmissions.length, 1);
+  const saved = JSON.parse(DB.state.surveySubmissions[0].answers_json);
+  assert.equal(saved.tool, "soulprint");
+  assert.equal(saved.version, 2);
+  assert.equal(saved.mode, "quick");
+  assert.deepEqual(saved.answers.id_threeWords, ["嘴硬心软", "慢热"]);
+
+  response = await worker.fetch(new Request(endpoint, {
+    method: "POST", headers, body: JSON.stringify({ answers: { name: "第二次" } }),
+  }), envFor(DB), {});
+  assert.equal(response.status, 410);
+  assert.equal(DB.state.surveySubmissions.length, 1);
+});
+
+test("public submissions reject cross-origin requests, unknown quick-mode questions, and invalid answer values", async () => {
+  const DB = makeDb();
+  const token = "d".repeat(64);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  DB.state.people.push({
+    id: "private-person-validation", display_name: "验证人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-validation", person_id: "private-person-validation", token_hash: tokenHash,
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 10, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  const endpoint = "https://dev.example.test/api/share/" + token;
+  let response = await worker.fetch(new Request(endpoint, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://attacker.example" },
+    body: JSON.stringify({ answers: { name: "不应保存" } }),
+  }), envFor(DB), {});
+  assert.equal(response.status, 403);
+  for (const answers of [
+    { name: "小鱼", id_workRole: "发起任务、拆分工的" },
+    { name: "小鱼", id_threeWords: ["嘴硬心软", "慢热", "理性脑", "独立"] },
+    { name: "小鱼", id_confidence: 6 },
+    { name: "小鱼", unknown_question: "value" },
+    { name: 123 },
+  ]) {
+    response = await worker.fetch(new Request(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+      body: JSON.stringify({ answers }),
+    }), envFor(DB), {});
+    assert.equal(response.status, 400);
+  }
+  assert.equal(DB.state.surveySubmissions.length, 0);
+});
+
+test("simultaneous participants cannot exceed the final share-link submission slot", async () => {
+  const DB = makeDb();
+  const token = "e".repeat(64);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  DB.state.people.push({
+    id: "private-person-race", display_name: "并发测试人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-race", person_id: "private-person-race", token_hash: tokenHash,
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 1, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  const endpoint = "https://dev.example.test/api/share/" + token;
+  const makeRequest = () => new Request(endpoint, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+    body: JSON.stringify({ answers: { name: "并发参与者" } }),
+  });
+  const responses = await Promise.all([
+    worker.fetch(makeRequest(), envFor(DB), {}),
+    worker.fetch(makeRequest(), envFor(DB), {}),
+  ]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [201, 410]);
+  assert.equal(DB.state.surveySubmissions.length, 1);
+});
+
+test("revoked, expired, archived, and erasure-pending share links cannot be read", async () => {
+  const DB = makeDb();
+  const token = "f".repeat(64);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  DB.state.people.push({
+    id: "private-person-invalid", display_name: "不可访问人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-invalid", person_id: "private-person-invalid", token_hash: tokenHash,
+    permission: "survey_only", survey_mode: "deep", expires_at: null,
+    max_submissions: 1, created_at: "2026-12-27T00:00:00.000Z", revoked_at: "2026-12-27T00:00:00.000Z",
+  });
+  const endpoint = "https://dev.example.test/api/share/" + token;
+  let response = await worker.fetch(new Request(endpoint), envFor(DB), {});
+  assert.equal(response.status, 410);
+  DB.state.shareLinks[0].revoked_at = null;
+  DB.state.shareLinks[0].expires_at = "2000-01-01T00:00:00.000Z";
+  response = await worker.fetch(new Request(endpoint), envFor(DB), {});
+  assert.equal(response.status, 410);
+  DB.state.shareLinks[0].expires_at = null;
+  DB.state.people[0].archived_at = "2026-12-27T00:00:00.000Z";
+  response = await worker.fetch(new Request(endpoint), envFor(DB), {});
+  assert.equal(response.status, 410);
+  DB.state.people[0].archived_at = null;
+  DB.state.people[0].erasure_status = "pending";
+  response = await worker.fetch(new Request(endpoint), envFor(DB), {});
+  assert.equal(response.status, 410);
+});
+
+test("Owner can read submitted answer sheets with original question labels", async () => {
+  const DB = makeDb();
+  DB.state.people.push({
+    id: "person-submission-review", display_name: "仅供Owner查看", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-review", person_id: "person-submission-review", token_hash: "not-returned",
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 2, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  DB.state.surveySubmissions.push({
+    id: "submission-1", share_link_id: "share-review",
+    answers_json: JSON.stringify({ tool: "soulprint", version: 2, mode: "quick", answers: { name: "测试昵称" } }),
+    submitted_at: "2026-12-27T01:00:00.000Z",
+  });
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-submission-review/submissions"),
+    envFor(DB), ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.submissions.length, 1);
+  assert.equal(body.submissions[0].answers.name, "测试昵称");
+  assert.ok(body.questionLabels.quick.some((question) => question.id === "name" && question.label === "别人平时怎么叫你？"));
+  assert.ok(!JSON.stringify(body).includes("not-returned"));
+});
+
+test("non-Owner cannot read submitted answer sheets", async () => {
+  const DB = makeDb();
+  DB.state.admins.push({ id: "admin-submissions", email: "admin@example.com", role: "admin",
+    auth_provider: "cloudflare_access", is_active: 1 });
+  const env = { ...envFor(DB), ADMIN_EMAIL_ALLOWLIST: "owner@example.com,admin@example.com" };
+  const adminContext = { access: { getIdentity: async () => ({ email: "admin@example.com" }) } };
+  DB.state.people.push({
+    id: "person-private-submissions", display_name: "答卷隐私测试", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-private-submissions/submissions"),
+    env, adminContext,
+  );
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "owner_required");
+});
+
 test("public AI, sharing, and storage APIs stay unavailable", async () => {
-  const paths = ["/api/chat", "/api/share", "/api/storage/upload", "/api/storage/download"];
+  const paths = ["/api/chat", "/api/storage/upload", "/api/storage/download"];
   for (const pathname of paths) {
     const response = await worker.fetch(
       new Request("https://dev.example.test" + pathname),
