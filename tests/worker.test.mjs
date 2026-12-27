@@ -1979,7 +1979,7 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(html, /id="import-job-list"/);
   assert.match(html, /id="erase-section"/);
   assert.match(html, /id="erasure-diagnostics"/);
-  assert.match(html, /全局累计的失败尝试次数/);
+  assert.match(html, /累计的失败尝试次数，不是失败人物数量/);
   assert.match(html, /id="erase-button"/);
   assert.match(html, /id="erase-check-button"/);
   const css = await (await worker.fetch(
