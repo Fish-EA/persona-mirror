@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最近一次运行时代码验证：commit `49cfc9bef18034967e18a7baf3b3c61d90d1eff6`，Actions run `52035474973` completed / success；`npm test` 120/120 pass、0 fail / 0 skipped，独立 HTML build 成功。
+- 最近一次运行时代码验证：commit `5dd1f81cc0f60eb0f2b8faabf64c4669f7d12310`，Actions run `52036581886` completed / success；`npm test` 121/121 pass、0 fail / 0 skipped，独立 HTML build 成功。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -294,3 +294,23 @@
 - 最近 10 个提交的差异仅涉及 `src/admin/assets.mjs`、`tests/worker.test.mjs` 与三份项目状态/交接文档；未改动 Worker 后端逻辑、migration、Tigris 核心模块或声音采样文件。
 - 管理 UI 测试是静态脚本内容/语法/HTML/CSS 检查，不是浏览器点击 E2E；真实 Tigris 网络、真实 D1 migration 0006、Worker 部署仍未验证/执行。
 - 页面 pending 时仍显示人物标题、ID 和顶部摘要统计；实际可操作入口只剩手动刷新状态。逐人错误详情未持久化，匿名化故障诊断仍待设计。
+
+
+## 最新安全审查与下一阶段准备（2026-12-27）
+
+### 本轮发现并修复
+- 原 Tigris XML 列表解析器曾将缺失的 `IsTruncated` 当作 false；HTTP 200 的空白/不完整列表可能被误判为完整空列表。
+- 已修复：必须验证 `ListBucketResult` / `ListVersionsResult` 根节点、明确的 `IsTruncated` 布尔值；截断页必须有对应分页 marker。不满足时返回安全错误并 fail closed。
+- 自动测试覆盖对象列表、版本列表和上层人物清理流程；不完整 HTTP 200 响应不会触发 DELETE。
+- 代码/测试 commit `5dd1f81cc0f60eb0f2b8faabf64c4669f7d12310`，Actions run `52036581886` success，121/121 pass，HTML build success。
+
+### 新增的准备文档
+- `docs/PERSON_ERASURE_DIAGNOSTICS.md`：设计无逐人关联的全局故障计数；尚未实现 schema、Worker 更新逻辑、读取 API 或 UI。
+- `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md`：真实 Bucket 临时对象验收手册；尚未执行。
+- `docs/TIGRIS_INTEGRATION.md`、`docs/PERSON_DATA_ERASURE.md` 已链接到上述手册/设计。
+
+### 仍未发生
+- 未向真实 Tigris Bucket 发请求或上传/删除临时对象。
+- 未 apply migration 0006、未 deploy Worker、未删除真实人物资料。
+- 未修改 DNS / `fishe.qzz.io`、Worker Routes、Custom Domain、workers.dev / Preview。
+- 未修改声音采样、录音、IndexedDB、声音 ZIP 或 ATiLink 声音包。
