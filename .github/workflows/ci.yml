@@ -41,34 +41,8 @@ jobs:
           path: .cloudflare/output/v1/
           retention-days: 1
           if-no-files-found: error
-      - name: Check whether development Worker inputs changed
-        id: deploy_scope
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cloud-foundation'
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from "node:fs";
-          import { execFileSync } from "node:child_process";
-          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-          const before = event.before;
-          const changed = before && !/^0+$/.test(before)
-            ? execFileSync("git", ["diff", "--name-only", before, process.env.GITHUB_SHA], { encoding: "utf8" })
-                .split("\\n").filter(Boolean)
-            : execFileSync("git", ["show", "--format=", "--name-only", "HEAD"], { encoding: "utf8" })
-                .split("\\n").filter(Boolean);
-          const relevant = changed.some((file) =>
-            file === "cloudflare.config.ts" ||
-            file === "package.json" ||
-            file === "build.mjs" ||
-            file === ".github/workflows/ci.yml" ||
-            file === "scripts/deploy-cloudflare-worker.mjs" ||
-            file.startsWith("src/") ||
-            file.startsWith("public/")
-          );
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${relevant}\\n`);
-          console.log(`Deployment-relevant files changed: ${relevant}`);
-          NODE
       - name: Deploy development Worker while preserving existing secrets
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cloud-foundation' && steps.deploy_scope.outputs.changed == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cloud-foundation'
         run: node scripts/deploy-cloudflare-worker.mjs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
