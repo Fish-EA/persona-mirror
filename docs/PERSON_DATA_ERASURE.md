@@ -275,12 +275,12 @@
 - [x] 并发上传保护：上传开始前登记短期操作租约，冻结后不再允许新租约；清理器等待旧租约结束/过期后才枚举 Tigris。Tigris PUT 有 15 分钟请求超时，租约 30 分钟。
 - [x] Cron 每次最多处理一个 pending 人物、每轮最多清理 25 个对象/版本；未完成时保留 pending 并在后续周期重试。
 - [x] 自动化测试：Owner / Origin / 幂等 / 跨人物隔离 / 上传租约等待 / Tigris 列表、版本、删除与 purge / D1 删除顺序 / SQLite migration 触发器行为。
-- [x] 最新完整 CI：commit f7e11a39f3ab363149c93b393a8e5717aa40c624，run 52033076550 成功；118 项测试全部通过，独立 HTML build 通过。
-- [x] 后续 Cron 公平性小修：等待未完成的上传租约时允许其他人物的导入继续；清理器真正开始对象枚举后仍独占该次 Cron 的处理槽。
+- [x] 最新完整代码 CI：commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb，run 52033171404 成功；118 项测试全部通过，独立 HTML build 通过。
+- [x] 后续 Cron 公平性小修：等待未完成的上传租约时允许其他人物的导入继续；清理器真正开始对象枚举后仍独占该次 Cron 的处理槽。该修复包含在 52033171404 的成功 CI 中。
 
 ### 尚未完成 / 仍不可宣称已经可以擦除真实人物资料
 
-- [ ] 当前最新 Worker 小修（commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb）对应 CI run 52033171404 尚待最终结果。
+- [x] 当前 Worker 小修（commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb）对应 CI run 52033171404 已完成并成功。
 - [ ] Migration 0006 尚未应用到真实 D1；已应用的 0001–0005 不得修改。
 - [ ] 当前 Cloudflare Worker 仍是 Version 21；本轮代码尚未部署。
 - [ ] 尚未向真实 Tigris Bucket 发起测试请求；Snapshot / Soft Delete / Fork / Object Lock 的实际设置仍未核实。模拟 S3 测试和 SQLite 测试不等于真实 Bucket 联调。
