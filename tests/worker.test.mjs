@@ -18,6 +18,7 @@ function makeDb() {
     importEvents: [],
     importFileEvents: [],
     storageObjects: [],
+    shareLinks: [],
     writes: 0,
     rateCount: 0,
   };
@@ -31,6 +32,8 @@ function makeDb() {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       archivedAt: row.archived_at || null,
+      erasureStatus: row.erasure_status || "active",
+      erasureRequestedAt: row.erasure_requested_at || null,
       profileCount: state.profiles.filter((item) => item.person_id === row.id && !item.archived_at).length,
       evidenceCount: evidence.length,
       unreviewedEvidenceCount: evidence.filter((item) => item.verification_state === "unreviewed").length,
@@ -79,6 +82,14 @@ function makeDb() {
             } : null;
           }
           if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
+          if (sql.includes("SELECT id, erasure_status AS erasureStatus FROM people WHERE id = ?")) {
+            const row = state.people.find((item) => item.id === params[0]);
+            return row ? { id: row.id, erasureStatus: row.erasure_status || "active" } : null;
+          }
+          if (sql.includes("SELECT erasure_status AS erasureStatus FROM people WHERE id = ?")) {
+            const row = state.people.find((item) => item.id === params[0]);
+            return row ? { erasureStatus: row.erasure_status || "active" } : null;
+          }
           if (sql.includes("f.delete_available_at AS deleteAvailableAt") && sql.includes("FROM ingestion_file_manifest f")) {
             const row = state.importFiles.find((item) => item.id === params[0] && item.person_id === params[1]);
             const person = row && state.people.find((item) => item.id === row.person_id && !item.archived_at);
@@ -361,6 +372,36 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
+          if (sql.startsWith("UPDATE people SET erasure_status = 'pending'")) {
+            const row = state.people.find((item) => item.id === params[2] &&
+              (item.erasure_status || "active") === "active");
+            if (row) {
+              row.erasure_status = "pending";
+              row.erasure_requested_at = params[0];
+              row.updated_at = params[1];
+            }
+            return { success: true, meta: { changes: row ? 1 : 0 } };
+          }
+          if (sql.startsWith("UPDATE ingestion_jobs") && sql.includes("SET status = 'cancelled'") &&
+              sql.includes("WHERE person_id = ? AND status IN ('queued','running')")) {
+            const matching = state.importJobs.filter((item) => item.person_id === params[3] &&
+              ["queued", "running"].includes(item.status));
+            for (const row of matching) {
+              row.status = "cancelled";
+              row.cancelled_at = params[0];
+              row.completed_at = params[1];
+              row.updated_at = params[2];
+              row.started_at = null;
+              row.lease_expires_at = null;
+              row.lease_token = null;
+            }
+            return { success: true, meta: { changes: matching.length } };
+          }
+          if (sql.startsWith("UPDATE share_links SET revoked_at")) {
+            const matching = state.shareLinks.filter((item) => item.person_id === params[1] && !item.revoked_at);
+            for (const row of matching) row.revoked_at = params[0];
+            return { success: true, meta: { changes: matching.length } };
+          }
           if (sql.startsWith("UPDATE ingestion_file_manifest") && sql.includes("SET upload_status = 'deleted'")) {
             const row = state.importFiles.find((item) =>
               item.id === params[2] && item.person_id === params[3] &&
@@ -1644,6 +1685,111 @@ test("import upload rejects cross-origin, size, MIME, and missing-length request
   assert.equal(fetchCount, 0);
   assert.equal(DB.state.importFiles[0].upload_status, "pending_upload");
   assert.equal(DB.state.storageObjects.length, 0);
+});
+
+test("person erasure freeze is Owner-only, explicit, idempotent, and stops active work", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-erase", display_name: "待清理人物", notes: "",
+    created_at: "2026-12-27T08:00:00.000Z", updated_at: "2026-12-27T08:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.importJobs.push(
+    { id: "job-queued-erase", person_id: "person-erase", job_type: "import", status: "queued", lease_token: null },
+    { id: "job-running-erase", person_id: "person-erase", job_type: "import", status: "running", lease_token: "lease-secret", lease_expires_at: "2026-12-27T09:00:00.000Z" },
+    { id: "job-other-person", person_id: "person-other", job_type: "import", status: "queued" },
+  );
+  DB.state.shareLinks.push(
+    { id: "share-1", person_id: "person-erase", revoked_at: null },
+    { id: "share-other", person_id: "person-other", revoked_at: null },
+  );
+
+  const post = (context, payload, origin = "https://dev.example.test") => worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-erase/erase", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(origin ? { Origin: origin } : {}),
+      },
+      body: JSON.stringify(payload),
+    }),
+    env,
+    context,
+  );
+
+  let response = await post(ownerContext, { confirmation: "erase" });
+  assert.equal(response.status, 400);
+  assert.equal(DB.state.people[0].erasure_status, "active");
+
+  const adminContext = {
+    access: { getIdentity: async () => ({ email: "admin@example.com" }) },
+  };
+  DB.state.admins.push({
+    id: "admin-1", email: "admin@example.com", role: "admin",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  env.ADMIN_EMAIL_ALLOWLIST = "owner@example.com,admin@example.com";
+  response = await post(adminContext, { confirmation: "ERASE_PERSON_DATA" });
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "owner_required");
+  assert.equal(DB.state.people[0].erasure_status, "active");
+
+  response = await post(ownerContext, { confirmation: "ERASE_PERSON_DATA" });
+  assert.equal(response.status, 202);
+  const result = await response.json();
+  assert.equal(result.erasureStatus, "pending");
+  assert.equal(result.writesFrozen, true);
+  assert.equal(result.deletionComplete, false);
+  assert.equal(DB.state.people[0].erasure_status, "pending");
+  assert.equal(DB.state.importJobs[0].status, "cancelled");
+  assert.equal(DB.state.importJobs[1].status, "cancelled");
+  assert.equal(DB.state.importJobs[1].lease_token, null);
+  assert.equal(DB.state.importJobs[2].status, "queued");
+  assert.ok(DB.state.shareLinks[0].revoked_at);
+  assert.equal(DB.state.shareLinks[1].revoked_at, undefined);
+
+  response = await post(ownerContext, { confirmation: "ERASE_PERSON_DATA" });
+  assert.equal(response.status, 202);
+  assert.equal((await response.json()).alreadyRequested, true);
+  assert.equal(DB.state.people[0].erasure_status, "pending");
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-erase", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+      body: JSON.stringify({ displayName: "冻结后不应修改" }),
+    }),
+    env,
+    ownerContext,
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "person_erasure_in_progress");
+  assert.equal(DB.state.people[0].display_name, "待清理人物");
+});
+
+test("person erasure freeze rejects cross-origin and unknown-person requests", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({
+    id: "person-erase-origin", display_name: "跨域测试", notes: "",
+    created_at: "2026-12-27T08:00:00.000Z", updated_at: "2026-12-27T08:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  const makeRequest = (personId, origin) => worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/" + personId + "/erase", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ confirmation: "ERASE_PERSON_DATA" }),
+    }),
+    env,
+    ownerContext,
+  );
+  let response = await makeRequest("person-erase-origin", "https://attacker.example");
+  assert.equal(response.status, 403);
+  response = await makeRequest("not-a-person", "https://dev.example.test");
+  assert.equal(response.status, 404);
+  assert.equal(DB.state.people[0].erasure_status, "active");
 });
 
 test("public AI, sharing, and storage APIs stay unavailable", async () => {
