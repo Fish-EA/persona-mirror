@@ -879,6 +879,7 @@ async function recoverExpiredImportJobs(DB, now = new Date().toISOString()) {
     "lease_token AS leaseToken",
     "FROM ingestion_jobs",
     "WHERE job_type = 'import' AND status = 'running'",
+    "AND EXISTS (SELECT 1 FROM people p WHERE p.id = ingestion_jobs.person_id AND p.erasure_status = 'active')",
     "AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL",
     "AND lease_expires_at <= ?",
     "ORDER BY lease_expires_at, id LIMIT ?",
