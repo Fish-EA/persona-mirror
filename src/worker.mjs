@@ -2042,7 +2042,10 @@ export default {
     // Give one pending person erasure the Cron slot first. If object deletion
     // is incomplete or fails, leave the person frozen and retry next invocation.
     const erasure = await processPendingPersonErasure(env, now);
-    if (erasure.processed && !erasure.complete) return;
+    // While an old upload lease is still alive, let unrelated people continue
+    // normal ingestion; an actual storage-erasure pass keeps the Cron slot
+    // exclusive until that person's Tigris work is complete.
+    if (erasure.processed && !erasure.complete && !erasure.waitingForActiveOperations) return;
 
     await recoverPendingImportFileDeletions(env, now);
     await recoverExpiredImportJobs(env.DB, now);
