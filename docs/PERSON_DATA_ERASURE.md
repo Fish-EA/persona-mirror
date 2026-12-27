@@ -1,6 +1,6 @@
 # 人物资料彻底清理政策与实现设计
 
-状态：**政策已由项目 Owner 选择 A；技术设计草案，尚未实现、尚未部署。**
+状态：**政策已由项目 Owner 选择 A；技术实现进行中。Migration 0006 与 Owner-only 冻结入口已提交到开发分支并通过 CI，但迁移尚未应用，完整 Tigris 对象版本清理和 D1 人物擦除尚未实现、尚未部署。**
 
 适用仓库：`Fish-EA/persona-mirror`  
 适用开发分支：`feature/cloud-foundation`  
@@ -74,6 +74,7 @@
 - `POST /api/admin/imports/claim`：领取任务并建立租约。
 - `POST /api/admin/people/:personId/imports/:jobId/heartbeat`、`/complete`、`/fail`、`/cancel`、`/retry`：更新任务状态、事件和审计。
 - `POST /api/admin/people/:personId/imports/:fileId/delete`：删除单个原始文件，不删除已生成证据。
+- `POST /api/admin/people/:personId/erase`：本轮新增的 Owner-only 冻结入口；要求同源请求及 `confirmation: "ERASE_PERSON_DATA"`，将人物状态设为 pending、取消 queued/running 导入任务并撤销现有分享链接。该入口**只开始冻结，不执行对象存储或 D1 彻底删除**。
 
 另外，`scheduled()` 每 5 分钟处理待删除原始对象的重试、过期任务租约恢复，并最多自动处理一个可执行的文本导入任务。这些后台路径也必须尊重人物冻结状态，不能只保护浏览器 API。
 
@@ -268,12 +269,17 @@
 - [ ] 复核 ATiLink 外部服务端实际保存字段，并确认 AI 服务商/ATiLink 的数据删除入口和保留政策。
 - [ ] 设计浏览器本地资料清理入口；现有声音库不支持可靠逐人物清理。
 - [ ] 明确备份保留与恢复策略。
-- [ ] 设计并评审 migration 0006；已应用迁移 0001–0005 均不得修改。
-- [ ] 实现人物冻结、撤销分享链接、取消任务和并发写保护。
+- [x] 新增 migration 0006：加入人物 erasure_status / erasure_requested_at，并为人物关联写入及 append-only 删除例外增加数据库触发器；**文件已提交，尚未应用到 D1**。
+- [x] 实现 Owner-only 人物冻结 API：明确确认值、同源限制、幂等 pending 响应、撤销分享链接、取消 queued/running 导入租约；人物 PATCH / archive / restore、文件上传/删除、任务处理和 Cron 任务领取/恢复已增加相应冻结检查。
+- [ ] 在隔离 SQLite/D1 测试环境验证 migration 0006 的全部触发器与依赖顺序；已应用迁移 0001–0005 均不得修改。
 - [ ] 实现 Tigris 对象完整枚举、删除和重试，并通过真实临时对象测试。
 - [ ] 实现 D1 受控擦除事务与窄范围触发器例外。
-- [ ] 增加跨人物隔离、失败恢复、幂等、触发器保护和并发测试。
-- [ ] 完成代码 CI、独立 HTML build、D1 只读/EXPLAIN 验证。
+- [x] 增加 Owner-only、确认值、同源、幂等、任务取消、分享链接撤销及冻结后 PATCH 拒绝测试。
+- [x] 分支 CI：commit `9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e`，run `52031048476` 成功（npm test + 独立 HTML build）。
+- [ ] 增加并发上传/正在处理中的跨人物隔离、触发器拒绝写入、失败恢复和完整擦除测试。
+- [ ] 完成隔离 D1 migration 验证、真实 Tigris 临时对象版本清理验证及 D1 只读/EXPLAIN 验证。
 - [ ] 经用户单独授权后，才进行任何真实人物资料清理演练或部署。
 
-**本文件只确定政策与设计方向，不包含执行删除的代码。当前没有创建 migration 0006，没有改动 D1，没有执行 Tigris 请求，也没有部署 Worker。当前盘点是基于仓库内代码和 README；ATiLink 服务端实现、AI 服务商留存与备份保留仍未核实。**
+**当前实现边界：** 本轮仅提交了冻结入口和数据库触发器迁移草案，没有实现 Tigris 全前缀/版本/Soft Delete purge，没有实现 D1 完整删除事务，也没有应用 migration 0006、修改 D1、执行 Tigris 请求或部署 Worker。ATiLink 服务端实现、AI 服务商留存与备份保留仍未核实。
+
+**声音采样范围：** 按用户要求，本阶段不修改声音采样室、录音文件、浏览器 IndexedDB、ZIP 导出或 ATiLink 声音包；它们保持现状，另行排期。
