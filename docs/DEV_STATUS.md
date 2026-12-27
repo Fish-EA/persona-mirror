@@ -211,3 +211,37 @@
 
 - 针对**人物级彻底清理机制本身**，当前估算仍需约 3–5 轮：Tigris 完整对象 / 版本删除；D1 原子清理与失败续跑；Owner 管理 UI；隔离迁移/并发/失败测试；最后发布前复核。
 - 该估算不代表整套 Cloudflare 网站版已接近公开发布。网站版分享链接、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍是独立里程碑。
+
+## 人物级彻底清理：合并实现进度（2026-12-27）
+
+本节覆盖本文较早的“migration 0006 尚未创建 / Tigris 人物清理尚未实现”等历史条目。
+
+### 已提交到 feature/cloud-foundation 的代码
+
+- Migration 0006 已创建：人物 active/pending 状态、人物关联写入冻结触发器、受控 revision/event/audit 删除例外、仅有 global/completed_count 两列的全局计数表，以及进行中上传租约表。
+- Worker Owner-only 冻结接口已实现：要求同源、确认值 ERASE_PERSON_DATA；冻结后撤销分享链接并取消排队/运行的导入任务。人物编辑、归档/恢复、导入登记、上传、文件删除、任务动作和 Cron 都检查冻结状态。
+- Tigris 清理模块已实现：人物前缀 ListObjectsV2 / ListObjectVersions、Snapshot 桶按 versionId 删除版本和 delete markers、Soft Delete 独立视图与 versionId purge、分页续跑/小批量处理、Fork / 权限 / 不完整响应 fail-closed。
+- D1 擦除模块已实现：Tigris 完成后才执行一个 D1 batch 事务，按依赖顺序删除关联审计、提交/分享、文件/任务事件、evidence 与 revisions、persona profiles 与 revisions、文件清单、storage_objects、ingestion_jobs、upload operation leases 和 person 行；只保留全局清理次数，不保留逐人回执。
+- 并发上传保护已实现：上传开始先登记短期 person_storage_operations 租约；冻结后不能新建租约；清理器等待旧租约释放/过期后才扫描对象。PUT 有 15 分钟超时，租约 30 分钟；存储未完成时 person 保留 pending 供 Cron 重试。
+- Cron 优先处理一个 pending 人物；实际对象清理失败或未完成时不启动新的导入处理；仅等待在途上传租约时允许其他人物导入继续。
+- 声音采样室、录音数据、IndexedDB、声音 ZIP 和 ATiLink 声音包未修改，按用户要求暂缓。
+
+### 测试证据
+
+- 最新完整核心 CI（commit f7e11a39f3ab363149c93b393a8e5717aa40c624）：run 52033076550 completed/success，118 项测试 118 pass / 0 fail；独立 HTML build 成功。
+- 该 CI 包含 SQLite 执行 migration 0006 的真实 DDL / trigger 行为测试，覆盖冻结后拒绝写入、审计/revision 有限制删除、任务取消、分享链接撤销、上传租约阻挡及 global counter 无逐人字段。
+- 最新 Worker Cron 小修 commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb 的 CI run 52033171404 触发后待最终状态；文档更新提交也会触发新的完整 CI。
+
+### 明确尚未发生的事
+
+- 真实 D1 仍只应用 0001–0005，migration 0006 尚未 apply。
+- Cloudflare Worker 仍为 Version 21；分支代码尚未部署。
+- 本轮未发起真实 Tigris Bucket 请求，没有上传、删除或清理任何真实对象/人物资料。Bucket 实际 Snapshot / Soft Delete / Fork / Object Lock 设置仍未核实。
+- 尚未完成管理 UI 的清理确认、pending 状态、清理结果和失败恢复界面。
+- ATiLink / AI 服务商、浏览器本地副本、Cloudflare Logs、D1 Time Travel 和备份恢复范围仍未完成专项验收。
+- 用户未逐次授权前，不应用 migration 0006、不部署、不执行真实人物删除。
+
+### 阶段估算修订
+
+- **人物级彻底清理的主体代码已完成**；目前剩余主要是最终 CI 复核、代码审查、真实 Tigris 临时对象联调方案、管理 UI 和发布前的外部副本/备份边界核验。不要再沿用先前“还需 3–5 轮实现 Tigris 与 D1 主体”的估算。
+- 这不等于整套 Cloudflare 网站版已能公开发行。分享链接管理、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍是独立里程碑。
