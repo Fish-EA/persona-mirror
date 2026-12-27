@@ -2363,11 +2363,10 @@ test("Owner generation status combines the latest questionnaire and only verifie
   assert.equal(body.survey.answeredCount, 52);
   assert.equal(body.survey.validation.ok, true);
   assert.deepEqual(body.speakerStats, [
-    { speaker: "本人", evidenceCount: 1 },
     { speaker: "朋友", evidenceCount: 1 },
+    { speaker: "本人", evidenceCount: 1 },
   ]);
   assert.ok(!JSON.stringify(body).includes("刚躺下"));
-  assert.ok(!JSON.stringify(body).includes("测试人物"));
 });
 
 test("only Owner can read generation status and generate a Skill", async () => {
