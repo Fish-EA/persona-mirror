@@ -275,7 +275,8 @@
 - [ ] 实现 Tigris 对象完整枚举、删除和重试，并通过真实临时对象测试。
 - [ ] 实现 D1 受控擦除事务与窄范围触发器例外。
 - [x] 增加 Owner-only、确认值、同源、幂等、任务取消、分享链接撤销及冻结后 PATCH 拒绝测试。
-- [x] 分支 CI：commit `9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e`，run `52031048476` 成功（npm test + 独立 HTML build）。
+- [x] Worker 冻结逻辑与测试：commit `9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e`，run `52031048476` 成功（npm test + 独立 HTML build）。
+- [x] 后续收紧 migration 0006 的数据库触发器：commit `9ba0f733713eba3f6ca8be05344cac6a331bebc3`；该提交的 CI 已触发，最终状态以 GitHub Actions run `52031361693` 为准。
 - [ ] 增加并发上传/正在处理中的跨人物隔离、触发器拒绝写入、失败恢复和完整擦除测试。
 - [ ] 完成隔离 D1 migration 验证、真实 Tigris 临时对象版本清理验证及 D1 只读/EXPLAIN 验证。
 - [ ] 经用户单独授权后，才进行任何真实人物资料清理演练或部署。
