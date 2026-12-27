@@ -207,7 +207,8 @@ export async function createPresignedObjectUrl({
 
   const requestHeaders = {};
   for (const [name, value] of Object.entries(headers)) {
-    if (name !== "host") requestHeaders[name] = value;
+    if (name === "host") continue;
+    requestHeaders[name === "content-type" ? "Content-Type" : name] = value;
   }
 
   return {
