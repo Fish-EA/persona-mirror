@@ -94,7 +94,10 @@ function parseStorageError(xml) {
 }
 
 function isSoftDeleteUnavailable(error) {
-  const value = (String(error?.code || "") + " " + String(error?.message || "")).toLowerCase();
+  const value = (
+    String(error?.errorCode || error?.code || "") + " " +
+    String(error?.errorMessage || error?.message || "")
+  ).toLowerCase();
   const compact = value.replace(/[^a-z]/g, "");
   return compact.includes("softdelete") &&
     (compact.includes("notenabled") || compact.includes("disabled") || compact.includes("notsupported"));
