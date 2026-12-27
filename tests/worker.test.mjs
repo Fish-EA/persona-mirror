@@ -2052,6 +2052,8 @@ test("public share page uses same-origin assets and blocks indexing, framing, an
   assert.match(script.headers.get("content-type"), /javascript/);
   const source = await script.text();
   assert.match(source, /share-consent/);
+  assert.match(source, /beforeunload/);
+  assert.match(source, /关闭或刷新会丢失未提交答案/);
   assert.match(source, /choose-multi/);
   assert.doesNotMatch(source, /localStorage|sessionStorage|apiKey|voice-studio/i);
 });
