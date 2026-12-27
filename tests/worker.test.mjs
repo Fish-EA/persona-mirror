@@ -2184,6 +2184,8 @@ test("public share page uses same-origin assets and blocks indexing, framing, an
   assert.match(script.headers.get("content-type"), /javascript/);
   const source = await script.text();
   assert.match(source, /share-consent/);
+  assert.match(source, /同意创建者为生成最终 Skill/);
+  assert.match(source, /后台配置的 AI 服务商处理/);
   assert.match(source, /beforeunload/);
   assert.match(source, /关闭或刷新会丢失未提交答案/);
   assert.match(source, /choose-multi/);

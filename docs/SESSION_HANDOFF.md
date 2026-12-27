@@ -463,3 +463,9 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 结果落到 `persona_profiles` / append-only `persona_revisions`，包括完整/轻量提示词、samples、result JSON 与 evidence manifest；person-level audit 不包含 prompt、answer 或证据正文。
 - Owner 后台人物详情增加生成面板，显示模型/输入状态、要求选择本人 speaker，提交前确认会发送给 AI 服务商；展示结果并支持复制、Markdown 导出。
 - 未新增 migration；未设置 Worker Secret、apply 0006/0007、部署、访问真实 D1/Tigris或打开域名。当前只通过 CI 合成测试/构建验证，不代表真实 AI provider 网络调用已验收。
+
+
+## 21. 参与者 AI 处理知情同意补充
+
+- 公开问卷介绍页说明数据会提交给创建者，且创建者可能将问卷与核验后的聊天证据发送给后台配置的 AI 服务商；同时提示服务商处理/保留规则可能不同。
+- 必选确认框明确同意提交给创建者，并同意创建者为生成最终 Skill 将问卷与其核验的聊天证据发送给后台 AI 服务商处理；未确认前不能开始答题。
