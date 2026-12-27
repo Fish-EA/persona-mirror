@@ -136,7 +136,7 @@ Cloudflare 账户名称：`Fish`
 
 用户已明确选择 **政策 A：尊重人物彻底删除其资料的请求**。清理完成后，活动主系统不得保留该人物的原始文件、证据、人格档案/修订、问卷提交、分享链接、导入任务/事件和相关审计记录；只允许保留无 personId、姓名、文件名、内容或逐人映射的全局汇总计数。
 
-完整设计见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。该文件是政策与设计草案，不代表已经实现。
+完整政策与实现状态见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。当前仅完成 migration 0006 草案和 Owner-only 冻结入口；迁移未应用、完整 Tigris / D1 擦除尚未实现。
 
 **管理后台真实权限范围补充：**
 - 当前 Worker / Access 为 Owner-only，网站按单人运营；目前不存在第二个管理员或分享者运营角色。
@@ -157,7 +157,7 @@ Cloudflare 账户名称：`Fish`
 - 参与者本地浏览器还会保存问卷、最近生成结果和 IndexedDB 声音样本；下载 ZIP 及 ATiLink `state/voice_packs` 是设备本地副本。
 - 未来分享链接流程：答题者只填写问卷；管理员配置服务商凭据/模型目录/默认策略；Owner 在创建分享链接时决定策略/覆盖；后台 role-router 按岗位选择模型。答卷会发送到项目后台选定的 AI 服务商，而不是答题者个人选择的服务商。独立 SOULPRINT 本地模式仍保留使用者自配服务商的旧路径。供应商留存不由本 Worker 控制。
 - 以上边界已详细写入 `docs/PERSON_DATA_ERASURE.md`。项目云端清理不能被夸大为自动删除所有设备和第三方副本。
-- 当前只读；没有 migration 0006，没有数据库写入、Tigris 网络操作或 Worker 部署。
+- 截至第一轮只读盘点时，没有 migration 0006、数据库写入、Tigris 网络操作或 Worker 部署；后续实施进展以本文件末尾的“最新开发进度”区块为准。
 - 供应商补充核实：Tigris 官方支持 ListObjectsV2（前缀/分页）和 ListObjectVersions；当前项目源码尚未接入这些接口。
 - Tigris Soft Delete 若启用，普通 DELETE 仅将对象变成可恢复版本（保留 7–90 天，首次启用默认 7 天）；永久 purge 必须按 versionId 执行，带 `X-Tigris-Soft-Delete: true`。Snapshot Bucket 的在线删除不会清理旧快照；Object Lock / Legal Hold 可能阻止 purge。
 - 当前真实 Bucket 的 Soft Delete、retention、Snapshot、Object Lock / Legal Hold 设置尚未核验。
@@ -238,3 +238,44 @@ Cloudflare 账户名称：`Fish`
 - 每次继续工作前检查当前上下文和工具结果；当上下文可能不足以可靠继续时，及时告诉用户并先更新本文件或 `docs/DEV_STATUS.md`，不要等到突然中断。
 - 每个里程碑完成后更新本文件或 `docs/DEV_STATUS.md`，提交到 `feature/cloud-foundation`，留下 commit 和 CI run。
 - 不只报「成功」：说明检查过什么、哪些证据支持结论、什么仍未验证。
+
+## 9. 最新开发进度（2026-12-27）
+
+本节为最新状态，覆盖本文件较早记录的“尚未创建 migration 0006”等历史状态。
+
+当前开发分支：feature/cloud-foundation。
+最新代码功能提交：9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e。
+最新状态文档提交：60a4a5b24ebf55798ca461ea073e6b2b2f00a865。
+CI：run 52031048476，completed / success；测试与独立 HTML build 均通过。
+
+### 已提交但未部署的冻结基础
+
+- 新增 migrations/0006_person_erasure_freeze.sql：加入 people.erasure_status / erasure_requested_at、人物关联写入冻结触发器，以及仅在人物 pending 时允许删除部分 append-only 历史/审计行的受限触发器。
+- Worker 新增 Owner-only POST /api/admin/people/:personId/erase，要求同源请求和明确确认值 ERASE_PERSON_DATA。
+- 冻结请求仅将人物设为 pending、撤销分享链接、取消 queued/running 的导入任务租约；接口响应明确 deletionComplete=false。它不做 Tigris 删除，也不做 D1 完整擦除。
+- PATCH / archive / restore、导入清单创建、上传/单文件删除、任务生命周期接口、Cron 恢复/领取路径已加入冻结检查；migration triggers 是并发写入的数据库最后防线。
+- Owner-only / 确认值 / Origin / 幂等 / 任务取消 / 分享撤销等 Worker API 测试已添加。
+
+### 当前不可误报的云端状态
+
+- D1 真实数据库仍只应用 migration 0001–0005；0006 仅存在于 Git 分支，尚未 apply。
+- Cloudflare Worker 仍是 Version 21；本轮新代码没有 deploy。
+- 没有执行 Tigris 网络请求、对象删除或真实人物资料清理。
+- 没有改动 DNS、fishe.qzz.io、Worker Routes、Custom Domain、workers.dev 或 Preview。
+
+### 尚未完成
+
+- migration 0006 在隔离数据库中的 SQL / trigger 行为测试。
+- Tigris 人物前缀枚举、版本及 delete-marker 遍历、Soft Delete purge 和孤儿对象清理。
+- D1 受控擦除事务、幂等恢复、删除顺序验证和全局计数。
+- 管理 UI 的确认 / pending / 完成状态和错误恢复交互。
+- 完整并发、故障、跨人物隔离与真实 Tigris 临时对象验收。
+- 备份 / Time Travel 恢复边界，ATiLink 与 AI 服务商外部副本边界。
+
+### 声音采样范围
+
+用户明确要求声音采样先保持现状。本阶段不修改声音录制页面、IndexedDB、声音 ZIP 导出、public/voice-studio.js 或 ATiLink 声音包；该部分另行排期。
+
+### 轮次估算
+
+当前人物级彻底清理机制预计还需约 3–5 轮完成代码实现、隔离验证、测试和发布前复核。这个估算只针对数据清理功能，不等于整套 Cloudflare 网站版已可公开发行；分享链接、公开问卷、多岗位 AI 流水线、结果交付和端到端验收仍是独立的后续里程碑。
