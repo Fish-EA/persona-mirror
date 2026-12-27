@@ -332,3 +332,15 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - D1 擦除开始前会读取该人物的 storage_objects 与 ingestion_file_manifest object_key；只要有登记 key 不以 `people/{personId}/` 开头，就 fail closed 并保留 pending，绝不直接删 D1 元数据。
 - 真实 Tigris Bucket 仍未联调，真实 D1 migration 0006 未应用，Worker 仍 Version 21。没有真实对象删除、真实人物清理、迁移 apply 或部署。
 - 本轮仍不改 `public/voice-studio.js`、声音录制 UI、IndexedDB、ZIP 或 ATiLink 声音包。
+
+
+## 13. 最新补充：Owner 人物清理管理界面（2026-12-27）
+
+- 只在 `/api/admin/me` 返回 Owner 时显示清理操作；其他管理角色看不到按钮，后端 Owner-only 保护保持不变。
+- 管理 UI 要求先阅读不可逆清理范围，再通过浏览器确认框及键入 `ERASE_PERSON_DATA` 双重确认。
+- 清理申请受理后，人物显示 pending / “彻底清理中”；名称和备注编辑、资料导入、证据区域会被禁用或收起。后台全部清理完成后，人物主记录会被删除，列表不再显示。
+- Owner 可手动刷新状态：仍查到 pending 时明确表示未完成；人物详情 404 时提示活动档案已移除。
+- 因用户已选 A 政策，完成后不保存逐人完成回执；逐人失败原因也不写入持久状态。当前页面无法显示逐人错误原因，若长期 pending，需要后续设计不关联人物身份的运维诊断。
+- 实现与测试提交：`edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390`；Actions run `52034612458` completed/success，head SHA 与提交一致。
+- 本轮只更新代码和测试/交接文档；没有 apply migration 0006、deploy Worker、访问真实 Tigris、删除真实对象/人物数据，也未修改 DNS、路由或声音采样功能。
+- 下一步优先级：先完成人工代码审查与匿名化故障诊断设计，再讨论真实 Tigris 临时对象验证方案。所有真实环境操作继续单独取得用户授权。
