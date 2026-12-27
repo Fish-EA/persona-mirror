@@ -118,7 +118,7 @@ test("the actual D1 erasure batch deletes one frozen person's data in SQLite onl
   const result = await finalizePersonErasure(DB, "person-test", "2026-12-27T10:00:00.000Z");
   assert.deepEqual(result, { ok: true });
   assert.equal(summary.otherPersonPreserved, true);
-  assert.equal(summary.remainingSubmissions, 1);
+  assert.ok(Object.values(summary.remaining).every((count) => count === 0));
   assert.equal(summary.globalMetric, 1);
   assert.equal(summary.results.at(-1).changes, 1);
 });
