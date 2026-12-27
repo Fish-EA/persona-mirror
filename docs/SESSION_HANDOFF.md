@@ -4,7 +4,7 @@
 
 最后核对：2026-12-27（America/Los_Angeles）
 
-最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；GitHub Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。后续提交仅同步文档，没有更改运行时代码。
+最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。最近文档同步 HEAD `a7378ef7b0cd520f93e373ec5d06675969678d5c` 的 run `52035639501` 也成功，120/120 tests pass，build success。
 
 ## 0. 接手时先读什么
 
@@ -358,4 +358,4 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 运行时代码验证基准 `49cfc9bef18034967e18a7baf3b3c61d90d1eff6` 的 Actions run `52035474973` completed / success，120/120 tests pass、0 fail / skipped，独立 HTML build success；后续更新为文档整理提交。
 - 最新 UI 不是完整浏览器验收：CI 只检查脚本包含必要流程、语法可解析及 HTML/CSS 结构；Access 真实登录、按钮交互和真实清理链尚未 E2E。
 - pending 详情会保留姓名标题、人物 ID 和顶部摘要统计；操作入口仅剩状态刷新。逐人错误不持久化，匿名化运维诊断仍是后续设计项。
-- 最新分支 HEAD / CI 必须在本节提交后再次刷新并写入本文件；本次更新未应用 migration 0006、未部署 Worker、未访问真实 Tigris，也未修改 DNS、正式域名或声音采样内容。
+- 交接时请从 GitHub 实时刷新当前分支 HEAD 和最新 CI；本文件只固定记录运行时代码验证基准与最近一次文档同步检查，避免在文档提交中反复自引用更新 SHA。本次更新未应用 migration 0006、未部署 Worker、未访问真实 Tigris，也未修改 DNS、正式域名或声音采样内容。
