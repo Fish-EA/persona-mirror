@@ -44,6 +44,7 @@ const python = [
   "add('UPDATE people SET erasure_status = ?, erasure_requested_at = ?, updated_at = ? WHERE id = ?', ('pending','t2','t2','person-test'))",
   "add('UPDATE ingestion_jobs SET status = ?, cancelled_at = ?, completed_at = ?, updated_at = ?, started_at = NULL, lease_expires_at = NULL, lease_token = NULL WHERE id = ?', ('cancelled','t2','t2','t2','job-1'))",
   "add('UPDATE share_links SET revoked_at = ? WHERE id = ?', ('t2','share-1'))",
+  "db.commit()",
   "batch = json.load(sys.stdin)",
   "db.execute('BEGIN')",
   "results = []",
