@@ -1148,7 +1148,11 @@ export const ADMIN_JS = String.raw`(() => {
     const requestId = ++state.shareRequestId;
     const personId = state.activePerson.id;
     state.shareLoading = !!showLoading;
-    if (showLoading) renderShareLinks();
+    if (showLoading) {
+      // Never leave a previous person's share list visible while the next request is pending.
+      state.shareLinks = [];
+      renderShareLinks();
+    }
     try {
       const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/shares");
       if (requestId !== state.shareRequestId || state.activePerson?.id !== personId) return;
@@ -1761,6 +1765,11 @@ export const ADMIN_JS = String.raw`(() => {
     state.evidenceDetailRequestId += 1;
     state.importRequestId += 1;
     state.shareRequestId += 1;
+    state.shareLinks = [];
+    state.shareLoading = false;
+    $("#share-created-result").hidden = true;
+    $("#share-created-url").value = "";
+    renderShareLinks();
     state.activePerson = null;
   });
   evidenceDetailDialog.addEventListener("close", () => {
