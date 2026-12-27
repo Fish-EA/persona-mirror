@@ -452,3 +452,14 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 答卷查看 API 为 Owner-only；管理员角色无权读取参与者答卷。
 - 关闭人物详情时清空当前人物答卷、标签缓存并作废未完成请求，避免跨人物界面残留。
 - 分享管理提示已更新：公开问卷页面已接入后，创建的链接可以发给参与者；正式云端可用性仍取决于后续迁移 apply / Worker deploy 的独立确认。
+
+
+## 20. 统一 Skill 生成（开发分支实现）
+
+- `public/engine.js` 原人格生成提示词、答卷摘要、供应商适配器和输出解析已复用；生成消息扩展为问卷 + chat_evidence 单一上下文。
+- `src/ai/persona-generator.mjs` 服务端仅从 Worker env 读取 `SOULPRINT_API_KEY`；默认 `openai` 兼容格式、DeepSeek base URL 与 `deepseek-chat`。不在 D1/浏览器保存或回显 Key。
+- Owner-only API：GET/POST `/api/admin/people/:id/generation`。必须有最新有效问卷（原 quick >=24 / deep >=60 答题门槛及必答姓名）、AI 已配置，并指定聊天记录中的本人发言人。
+- 模型只收到指定 speaker 的 verified/corrected `chat_text` excerpts；未核验、已排除、其他发言人的内容不作为本人语言样本。常见 PII/credential pattern 进入提示词前脱敏。
+- 结果落到 `persona_profiles` / append-only `persona_revisions`，包括完整/轻量提示词、samples、result JSON 与 evidence manifest；person-level audit 不包含 prompt、answer 或证据正文。
+- Owner 后台人物详情增加生成面板，显示模型/输入状态、要求选择本人 speaker，提交前确认会发送给 AI 服务商；展示结果并支持复制、Markdown 导出。
+- 未新增 migration；未设置 Worker Secret、apply 0006/0007、部署、访问真实 D1/Tigris或打开域名。当前只通过 CI 合成测试/构建验证，不代表真实 AI provider 网络调用已验收。

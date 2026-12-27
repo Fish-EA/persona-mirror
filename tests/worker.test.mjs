@@ -235,6 +235,35 @@ function makeDb() {
             state.rateCount += 1;
             return { request_count: state.rateCount };
           }
+          if (sql.includes("SELECT id, display_name AS displayName, archived_at AS archivedAt") &&
+              sql.includes("FROM people WHERE id = ? LIMIT 1")) {
+            const row = state.people.find((item) => item.id === params[0]);
+            return row ? { id: row.id, displayName: row.display_name,
+              archivedAt: row.archived_at || null, erasureStatus: row.erasure_status || "active" } : null;
+          }
+          if (sql.includes("FROM survey_submissions ss JOIN share_links sl") &&
+              sql.includes("WHERE sl.person_id = ?") && sql.includes("LIMIT 1")) {
+            const submission = state.surveySubmissions
+              .filter((item) => {
+                const link = state.shareLinks.find((entry) => entry.id === item.share_link_id);
+                return link && link.person_id === params[0];
+              })
+              .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))[0];
+            if (!submission) return null;
+            const link = state.shareLinks.find((item) => item.id === submission.share_link_id);
+            return { id: submission.id, answersJson: submission.answers_json,
+              submittedAt: submission.submitted_at, shareLinkId: submission.share_link_id,
+              surveyMode: link.survey_mode };
+          }
+          if (sql.includes("FROM persona_profiles pp LEFT JOIN persona_revisions pr")) {
+            const profile = state.profiles.find((item) => item.person_id === params[0] && !item.archived_at);
+            return profile ? {
+              profileId: profile.id, profileTitle: profile.title,
+              currentRevisionId: profile.current_revision_id || null,
+              profileUpdatedAt: profile.updated_at, revisionNumber: null,
+              changeKind: null, portraitStyle: null, revisionCreatedAt: null, resultJson: null,
+            } : null;
+          }
           if (sql.includes("FROM people p WHERE p.id = ?")) {
             const row = state.people.find((item) => item.id === params[0]);
             if (!row || (sql.includes("WHERE p.archived_at IS NULL") && row.archived_at)) return null;
@@ -243,6 +272,19 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("GROUP BY trim(e.speaker)")) {
+            const groups = new Map();
+            for (const item of state.evidence) {
+              if (item.person_id !== params[0] || item.deleted_at ||
+                  item.source_type !== "chat_text" ||
+                  !["verified", "corrected"].includes(item.verification_state) ||
+                  !String(item.speaker || "").trim()) continue;
+              const speaker = String(item.speaker).trim();
+              groups.set(speaker, (groups.get(speaker) || 0) + 1);
+            }
+            return { results: [...groups].map(([speaker, evidenceCount]) => ({ speaker, evidenceCount }))
+              .sort((a, b) => b.evidenceCount - a.evidenceCount || a.speaker.localeCompare(b.speaker)) };
+          }
           if (sql.includes("FROM survey_submissions ss JOIN share_links sl") && sql.includes("WHERE sl.person_id = ?")) {
             return {
               results: state.surveySubmissions.filter((submission) => {
@@ -2269,6 +2311,126 @@ test("non-Owner cannot read submitted answer sheets", async () => {
   );
   assert.equal(response.status, 403);
   assert.equal((await response.json()).error, "owner_required");
+});
+
+
+function completeQuickSurveyAnswers() {
+  const answers = {};
+  for (const question of getSurveyQuestions("quick")) {
+    if (question.type === "single") answers[question.id] = question.options[0];
+    else if (question.type === "multi") answers[question.id] = question.options.slice(0, Math.min(2, question.maxSelect));
+    else if (question.type === "scale") answers[question.id] = 4;
+    else if (question.type === "textarea" || question.type === "text") answers[question.id] = question.id === "name" ? "测试人物" : "补充原话";
+  }
+  answers.name = "测试人物";
+  return answers;
+}
+
+test("Owner generation status combines the latest questionnaire and only verified chat speakers", async () => {
+  const DB = makeDb();
+  const personId = "person-generation-status";
+  DB.state.people.push({
+    id: personId, display_name: "测试人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-generation", person_id: personId, token_hash: "not-returned",
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 2, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  DB.state.surveySubmissions.push({
+    id: "submission-generation", share_link_id: "share-generation",
+    answers_json: JSON.stringify({ tool: "soulprint", version: 2, mode: "quick", answers: completeQuickSurveyAnswers() }),
+    submitted_at: "2026-12-27T01:00:00.000Z",
+  });
+  DB.state.evidence.push(
+    { id: "verified-chat", person_id: personId, source_type: "chat_text", speaker: "本人",
+      excerpt: "刚躺下，怎么了", verification_state: "verified", created_at: "2026-12-27T01:10:00.000Z" },
+    { id: "corrected-chat", person_id: personId, source_type: "chat_text", speaker: "朋友",
+      excerpt: "朋友的发言", verification_state: "corrected", created_at: "2026-12-27T01:11:00.000Z" },
+    { id: "unreviewed-chat", person_id: personId, source_type: "chat_text", speaker: "未核验",
+      excerpt: "不能作为证据", verification_state: "unreviewed", created_at: "2026-12-27T01:12:00.000Z" },
+  );
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/" + personId + "/generation"),
+    envFor(DB), ownerContext,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ai.configured, false);
+  assert.equal(body.ai.model, "deepseek-chat");
+  assert.equal(body.survey.answeredCount, 52);
+  assert.equal(body.survey.validation.ok, true);
+  assert.deepEqual(body.speakerStats, [
+    { speaker: "本人", evidenceCount: 1 },
+    { speaker: "朋友", evidenceCount: 1 },
+  ]);
+  assert.ok(!JSON.stringify(body).includes("刚躺下"));
+  assert.ok(!JSON.stringify(body).includes("测试人物"));
+});
+
+test("only Owner can read generation status and generate a Skill", async () => {
+  const DB = makeDb();
+  DB.state.admins.push({
+    id: "admin-generation", email: "admin@example.com", role: "admin",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  const env = { ...envFor(DB), ADMIN_EMAIL_ALLOWLIST: "owner@example.com,admin@example.com" };
+  const adminContext = { access: { getIdentity: async () => ({ email: "admin@example.com" }) } };
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/person-generation-private/generation"),
+    env, adminContext,
+  );
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "owner_required");
+});
+
+test("generation refuses an unconfigured AI key before reading or writing any chat content", async () => {
+  const DB = makeDb();
+  const personId = "person-generation-no-key";
+  DB.state.people.push({
+    id: personId, display_name: "无密钥测试", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active",
+  });
+  DB.state.shareLinks.push({
+    id: "share-generation-no-key", person_id: personId, token_hash: "hidden",
+    permission: "survey_only", survey_mode: "quick", expires_at: null,
+    max_submissions: 1, created_at: "2026-12-27T00:00:00.000Z", revoked_at: null,
+  });
+  DB.state.surveySubmissions.push({
+    id: "submission-generation-no-key", share_link_id: "share-generation-no-key",
+    answers_json: JSON.stringify({ mode: "quick", answers: completeQuickSurveyAnswers() }),
+    submitted_at: "2026-12-27T01:00:00.000Z",
+  });
+  DB.state.evidence.push({
+    id: "evidence-generation-no-key", person_id: personId, source_type: "chat_text",
+    speaker: "本人", excerpt: "这段内容不得被读取", verification_state: "verified",
+    current_revision_number: 1, provenance_json: "{}", created_at: "2026-12-27T01:10:00.000Z",
+    deleted_at: null,
+  });
+  const response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/people/" + personId + "/generation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+      body: JSON.stringify({ targetSpeaker: "本人", portraitStyle: "faithful" }),
+    }),
+    envFor(DB), ownerContext,
+  );
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "ai_not_configured");
+  assert.equal(DB.state.profiles.length, 0);
+  assert.equal(DB.state.audits.length, 0);
+});
+
+test("Owner admin bundle includes the unified Skill workflow and safe result controls", () => {
+  assert.match(ADMIN_JS, /generation-speaker/);
+  assert.match(ADMIN_JS, /generate-skill-button/);
+  assert.match(ADMIN_JS, /loadGeneration/);
+  assert.match(ADMIN_JS, /导出 Markdown/);
+  assert.match(ADMIN_JS, /SOULPRINT_API_KEY/);
+  assert.doesNotMatch(ADMIN_JS, /SOULPRINT_API_KEY\s*[:=]\s*["'][^"']+/);
 });
 
 test("public AI, sharing, and storage APIs stay unavailable", async () => {

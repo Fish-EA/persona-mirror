@@ -368,3 +368,14 @@
 - 管理 API 只对 Owner 返回答卷；管理员角色得到 403。
 - 页面切换/关闭人物时清空已读答卷状态，降低不同人物之间的界面残留风险。
 - CI 静态/脚本检查不等同真实浏览器 E2E；仍未部署到线上。
+
+
+## 统一 Skill 生成（开发分支实现）
+
+- 复用原 `public/engine.js`，扩展为将原问卷与本人聊天证据放入同一生成上下文；保留原完整 prompt、compact prompt、voice_samples 与 JSON result 输出结构。
+- 服务端生成器 `src/ai/persona-generator.mjs` 使用 Worker env 的 `SOULPRINT_*` 配置，默认 DeepSeek `deepseek-chat`；API Key 只读取 `SOULPRINT_API_KEY` Secret，不向浏览器回显或写入 D1。
+- Owner-only generation GET/POST 接口验证最新问卷最低答题量、显式本人发言人和 active 人物；只选该 speaker 已核验/已校正的 chat_text，限制数量和上下文长度。
+- PII/凭据基本脱敏；生成结果以 append-only persona revision 形式保存，并带内部证据来源/修订清单；审计不保存 prompt/答案/证据正文。
+- Owner 人物详情生成面板显示输入/模型状态并支持手动触发、结果查看、复制与 Markdown 导出。
+- 未添加新 migration；未 apply 0006/0007，未设置/读取 Secret，未访问真实 D1/Tigris，未部署或改 DNS/域名。Worker 尚未配置真实生成服务时，API 明确返回 `ai_not_configured`。
+

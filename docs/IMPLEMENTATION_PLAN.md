@@ -324,3 +324,14 @@
 - `POST /api/share/:token` 验证 question ID、题型、选项、文本长度、多选上限和必答项；数据库条件式单条插入再次检查撤销、过期、人物状态及提交次数。
 - Owner 人物详情增加「参与者答卷」列表，可按原题目标签查看提交内容。
 - 新增行为仅在 Git 分支；真实 D1 尚未 apply 0006/0007，Worker 未部署，链接目前不是线上可访问资源。
+
+
+## 统一 Skill 生成实现记录（2026-12-27）
+
+- 复用原 `public/engine.js` 的人格系统提示词、答卷整理、模型请求适配与结果解析；扩展生成上下文以同时包含原版问卷和目标发言人的聊天证据，不再产生两份独立人格报告。
+- 新增 `src/ai/persona-generator.mjs`，复用 `SOULPRINT_FORMAT / SOULPRINT_BASE_URL / SOULPRINT_MODEL / SOULPRINT_API_KEY / SOULPRINT_TIMEOUT_MS` 服务端配置名；默认 DeepSeek OpenAI 兼容接口与 `deepseek-chat`。API Key 只从 Worker Secret 读取，不写 D1/浏览器/日志。
+- Worker Owner-only `GET/POST /api/admin/people/:id/generation`：状态返回最近问卷完成度、可用发言人及当前 Skill；生成需指定本人 speaker，并且只使用该 speaker 的 verified/corrected chat_text 证据。
+- 生成前验证最新问卷达到原版引擎最低要求（quick 至少 24 题、deep 至少 60 题且必答姓名）；未核验/已排除证据不进入模型。问卷与证据按同一上下文合并发送，限制证据片段数量/长度并脱敏常见邮箱、手机号、身份号码与凭据格式。
+- 结果写入现有人格档案及 append-only `persona_revisions`，保存完整/轻量提示词、语感样例、JSON 结果与内部证据来源清单；审计只记录 revision/提交 ID、证据数量、模型标识及风格，不保存原文或 prompt。
+- Owner 人物详情新增生成面板，显示 AI 配置与输入完备度，生成前二次确认，支持查看完整与轻量提示词、复制和导出 Markdown。
+- 本次不新增 migration；代码仍仅在 `feature/cloud-foundation`，真实 Worker/D1 未变，未读取或设置任何真实 Secret，未部署或开放公网。图片/OCR、音频转写仍不属于当前文本证据路径。
