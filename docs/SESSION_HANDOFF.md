@@ -281,3 +281,38 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 ### 轮次估算
 
 当前人物级彻底清理机制预计还需约 3–5 轮完成代码实现、隔离验证、测试和发布前复核。这个估算只针对数据清理功能，不等于整套 Cloudflare 网站版已可公开发行；分享链接、公开问卷、多岗位 AI 流水线、结果交付和端到端验收仍是独立的后续里程碑。
+
+## 10. 最新状态补充（2026-12-27，覆盖第 9 节较早的清理进度）
+
+人物级彻底清理的主体代码已在本分支完成，不应再把第 9 节早先的 3–5 轮实现估算当作当前状态。
+
+### 已实现（仅分支代码，尚未部署）
+
+- Migration 0006 包含人物冻结状态、写入保护触发器、窄范围历史/审计删除例外、无逐人字段的全局清理计数、进行中上传租约表。
+- Worker Owner-only erase 接口要求同源与 ERASE_PERSON_DATA 明确确认，触发冻结、撤销分享、取消 queued/running 导入任务。
+- Tigris 对象模块提供按人物 key 前缀列表、快照版本/delete marker 枚举与按 versionId 删除、Soft Delete 独立枚举及 purge、分批 Cron 续跑、Fork / 权限 / 异常响应 fail-closed。
+- D1 模块在 Tigris 所有相关对象视图清理完毕后，以一个 batch 事务按依赖顺序删除该人物所有关联数据；仅保留全局计数，不留逐人回执。
+- 上传并发保护通过 person_storage_operations 租约完成；冻结后拒绝新上传租约，清理器等在途上传结束/过期后才开始对象扫描。PUT 超时 15 分钟，租约 30 分钟。
+- Cron 在真正执行对象清理时优先占用该次运行；单纯等待在途上传租约时允许其他人物继续处理。
+- 按用户明确要求，声音采样页面、录音、IndexedDB、声音 ZIP 与 ATiLink 声音包完全未改动。
+
+### 测试状态
+
+- Migration 0006 已加入 SQLite 独立 fixture 与实际 SQL/trigger 执行测试。
+- commit f7e11a39f3ab363149c93b393a8e5717aa40c624 的 Actions run 52033076550 成功：118/118 tests pass，独立 HTML build 成功。
+- Worker Cron 公平性修复 commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb 对应 run 52033171404，需要用最新 Actions 状态确认。
+- 文档变更会触发新的 CI；接手时必须重新核对当前 branch HEAD 与最新 run，不要沿用上面的历史 SHA。
+
+### 线上状态与严格边界
+
+- Cloudflare D1 仍只应用迁移 0001–0005；0006 尚未 apply。
+- Worker 仍是 Version 21，本轮代码尚未 deploy。
+- 没有对真实 Tigris Bucket 发请求，没有真实对象删除，没有真实人物清理。Tigris Bucket 的 Snapshot / Soft Delete / Fork / Object Lock 实际设置仍未知。
+- 不修改 main / 上游 / DNS / fishe.qzz.io / Worker Routes / Custom Domain / workers.dev / Preview。
+- 不把 CI / SQLite 通过误报成真实 Tigris 或真实 D1 已经通过；真实部署 / 演练必须另行说明并取得用户单独确认。
+- ATiLink / AI 服务商数据留存、浏览器本地资料、Cloudflare Logs、D1 Time Travel 和备份恢复边界仍未完全核实。
+
+### 当前工作判断
+
+- 人物级彻底清理的主体代码与隔离测试已经完成；剩余工作转为：最新 CI 收尾、人工代码审查、管理界面、真实 Tigris 临时对象联调计划、备份/外部副本边界、发布前审批。
+- 这不代表整个 Cloudflare 网站版已能公开发行。分享链接、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍然是独立的大里程碑。
