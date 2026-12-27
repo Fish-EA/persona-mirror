@@ -32,3 +32,10 @@ jobs:
         run: npm run build:worker
       - name: Validate Cloudflare deployment without publishing
         run: npx cf deploy --prebuilt --dry-run
+      - name: Preserve prebuilt Worker output for authorized deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-worker-build
+          path: .cloudflare/output/v1/
+          retention-days: 1
+          if-no-files-found: error
