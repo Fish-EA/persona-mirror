@@ -640,3 +640,11 @@ npx cf deploy --prebuilt
 - 只需 Owner 创建 Cloudflare 自定义 API Token，权限仅 Account → Workers Scripts → Write，Account Resources 限定到本项目 Cloudflare Account；并在 GitHub 仓库 Actions Repository Secrets 添加 `CLOUDFLARE_API_TOKEN`。Token 绝不能发到聊天或提交到仓库。
 - Token 尚未创建/保存；因此自动化当前只完成 CI 验证，未执行真实上传或部署。旧 Worker Version 22 仍保持 100% 流量。Owner 完成 GitHub Secret 配置并告知后，再触发一次新开发分支提交。
 - 操作指南：`docs/GITHUB_ACTIONS_DEV_DEPLOY.md`。正式域名、DNS、Preview、Access policy 和参与者公共入口均保持未改动。
+
+
+## 部署 Token 最小权限修订（2026-12-27）
+
+- 最推荐的 Cloudflare Token 权限为 `Individual Workers Editor`，资源范围只包含 Worker `persona-mirror-dev-api`（Worker ID `73819e13c4784cc3a4c805835514c7da`），而不是整个账户的 Workers product scope。
+- Cloudflare 当前 API 文档确认 Worker Version Upload 与 Deployment 创建接口接受 `Individual Workers Editor`；单 Worker scope 是自动部署的最小权限方向。
+- 若 Dashboard 的 Token 创建器没有提供单 Worker 资源范围，Owner 应暂停并反馈页面截图；不要自行扩大为整个账户级权限。
+- GitHub Actions Repository Secret 名称仍为 `CLOUDFLARE_API_TOKEN`。Token 不得发到聊天。
