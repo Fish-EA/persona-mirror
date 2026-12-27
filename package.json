@@ -5,7 +5,7 @@
   "description": "SOULPRINT · 人格拓印机 — a questionnaire that turns a person's answers into an AI persona prompt.",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test tests/engine.test.cjs tests/voice.test.cjs tests/server.test.cjs tests/ai-role-router.test.mjs tests/storage-provider.test.mjs tests/cloudflare-access.test.mjs tests/worker.test.mjs tests/ingestion-manifest.test.mjs tests/ingestion-jobs.test.mjs tests/ingestion-extract.test.mjs tests/ingestion-processor.test.mjs tests/ingestion-deletions.test.mjs tests/person-erasure.test.mjs",
+    "test": "node --test tests/engine.test.cjs tests/voice.test.cjs tests/server.test.cjs tests/ai-role-router.test.mjs tests/storage-provider.test.mjs tests/cloudflare-access.test.mjs tests/worker.test.mjs tests/ingestion-manifest.test.mjs tests/ingestion-jobs.test.mjs tests/ingestion-extract.test.mjs tests/ingestion-processor.test.mjs tests/ingestion-deletions.test.mjs tests/person-erasure.test.mjs tests/person-erasure-migration.test.mjs",
     "build": "node build.mjs"
   },
   "engines": {
