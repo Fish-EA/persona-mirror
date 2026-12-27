@@ -4,7 +4,7 @@
 
 最后核对：2026-12-27（America/Los_Angeles）
 
-当前 `feature/cloud-foundation` HEAD：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；GitHub Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。
+最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；GitHub Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。后续提交仅同步文档，没有更改运行时代码。
 
 ## 0. 接手时先读什么
 
@@ -355,7 +355,7 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 ## 14. 本轮文件与代码自检补充（2026-12-27）
 
 - 本轮人工复核发现若干旧文档仍保留“人物级擦除尚未实现 / 管理 UI 未完成”的早期陈述；已在 `DEV_STATUS.md` 标注为历史快照，并同步更新 `IMPLEMENTATION_PLAN.md`、`DATA_VERSIONING_AND_STORAGE.md`、`TIGRIS_INTEGRATION.md` 与本文件。旧章节不删除，避免丢失当时的决策记录，但已注明被后续进度覆盖。
-- 最终同步后的分支 HEAD：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；Actions run `52035474973` completed / success，120/120 tests pass、0 fail / skipped，独立 HTML build success。
+- 运行时代码验证基准 `49cfc9bef18034967e18a7baf3b3c61d90d1eff6` 的 Actions run `52035474973` completed / success，120/120 tests pass、0 fail / skipped，独立 HTML build success；后续更新为文档整理提交。
 - 最新 UI 不是完整浏览器验收：CI 只检查脚本包含必要流程、语法可解析及 HTML/CSS 结构；Access 真实登录、按钮交互和真实清理链尚未 E2E。
 - pending 详情会保留姓名标题、人物 ID 和顶部摘要统计；操作入口仅剩状态刷新。逐人错误不持久化，匿名化运维诊断仍是后续设计项。
 - 最新分支 HEAD / CI 必须在本节提交后再次刷新并写入本文件；本次更新未应用 migration 0006、未部署 Worker、未访问真实 Tigris，也未修改 DNS、正式域名或声音采样内容。
