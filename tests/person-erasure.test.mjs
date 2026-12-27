@@ -5,7 +5,11 @@ import {
   processPendingPersonErasure,
 } from "../src/ingestion/person-erasure.mjs";
 
-function makeDb({ pendingPersonId = "person-test", finalDeleteChanges = 1 } = {}) {
+function makeDb({
+  pendingPersonId = "person-test",
+  finalDeleteChanges = 1,
+  activeOperationCount = 0,
+} = {}) {
   const state = { batches: [], firstCalls: 0 };
   return {
     state,
@@ -23,6 +27,9 @@ function makeDb({ pendingPersonId = "person-test", finalDeleteChanges = 1 } = {}
           state.firstCalls += 1;
           if (sql.includes("SELECT id FROM people WHERE erasure_status = 'pending'")) {
             return pendingPersonId ? { id: pendingPersonId } : null;
+          }
+          if (sql.includes("SELECT COUNT(*) AS activeCount FROM person_storage_operations")) {
+            return { activeCount: activeOperationCount };
           }
           return null;
         },
@@ -60,6 +67,8 @@ test("D1 erasure finalization is a single ordered transaction with person deleti
     statements.findIndex((sql) => sql.includes("DELETE FROM persona_profiles WHERE")));
   assert.ok(statements.findIndex((sql) => sql.includes("DELETE FROM ingestion_file_manifest")) <
     statements.findIndex((sql) => sql.includes("DELETE FROM storage_objects")));
+  assert.ok(statements.indexOf("DELETE FROM person_storage_operations WHERE person_id = ?") <
+    statements.indexOf("DELETE FROM people WHERE id = ? AND erasure_status = 'pending'"));
   assert.equal(statements.at(-1), "DELETE FROM people WHERE id = ? AND erasure_status = 'pending'");
   const allSql = statements.join("\n");
   assert.doesNotMatch(allSql, /DELETE FROM admin_users|DELETE FROM model_catalog|DELETE FROM ai_role_assignments/);
@@ -87,6 +96,17 @@ test("pending erasure retries object deletion and does not touch D1 until storag
   });
   assert.deepEqual(result, { processed: true, complete: false, deletedObjects: 25 });
   assert.equal(calls, 1);
+  assert.equal(DB.state.batches.length, 0);
+});
+
+test("pending erasure waits for in-flight upload leases before scanning Tigris", async () => {
+  const DB = makeDb({ activeOperationCount: 1 });
+  let eraseCalls = 0;
+  const result = await processPendingPersonErasure({ DB }, "2026-12-27T10:00:00.000Z", {
+    eraseObjects: async () => { eraseCalls += 1; return { ok: true, complete: true }; },
+  });
+  assert.deepEqual(result, { processed: true, complete: false, waitingForActiveOperations: true });
+  assert.equal(eraseCalls, 0);
   assert.equal(DB.state.batches.length, 0);
 });
 
