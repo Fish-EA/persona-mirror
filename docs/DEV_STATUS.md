@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新运行时代码验证：commit `49cfc9bef18034967e18a7baf3b3c61d90d1eff6`，GitHub Actions run `52035474973` completed / success；`npm test` 120/120 pass，0 fail / 0 skipped，独立 HTML build 成功。其后的提交仅同步文档，没有更改运行时代码。该 run 已覆盖本文件、管理页代码与测试的最新提交。
+- 最近一次运行时代码验证：commit `49cfc9bef18034967e18a7baf3b3c61d90d1eff6`，Actions run `52035474973` completed / success；`npm test` 120/120 pass、0 fail / 0 skipped，独立 HTML build 成功。最近文档同步 HEAD `a7378ef7b0cd520f93e373ec5d06675969678d5c` 的 run `52035639501` 也 completed / success，120/120 tests pass，build success。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -289,7 +289,7 @@
 
 ## 最新自检补充（2026-12-27）
 
-- 当前分支 HEAD：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；最新 Actions run `52035474973` 对应该 SHA，completed / success。
+- 最近一次运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；Actions run `52035474973` completed / success。文档同步提交的分支 HEAD 与 CI 需在交接时从 GitHub 实时核对。
 - 最新 run 日志逐项确认：`npm test` 为 120/120 pass、0 fail、0 skipped；`npm run build` 成功。
 - 最近 10 个提交的差异仅涉及 `src/admin/assets.mjs`、`tests/worker.test.mjs` 与三份项目状态/交接文档；未改动 Worker 后端逻辑、migration、Tigris 核心模块或声音采样文件。
 - 管理 UI 测试是静态脚本内容/语法/HTML/CSS 检查，不是浏览器点击 E2E；真实 Tigris 网络、真实 D1 migration 0006、Worker 部署仍未验证/执行。
