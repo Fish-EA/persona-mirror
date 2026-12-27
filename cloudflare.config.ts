@@ -2,8 +2,8 @@ import { bindings, defineConfig, triggers } from "cf/config";
 import * as entrypoint from "./src/worker.mjs" with { type: "cf-worker" };
 
 // This project config intentionally targets the development Worker only.
-// Keep workers.dev, Preview URLs, custom domains, and fetch routes disabled
-// until their separate release checks and approvals are complete.
+// The temporary development workers.dev entry is enabled for Owner-only testing.
+// Preview URLs, custom domains, and fetch routes remain disabled.
 export default defineConfig({
   accountId: "9546e4b34c53899fd559a106fd52170f",
   worker: {
@@ -28,7 +28,7 @@ export default defineConfig({
     triggers: [
       triggers.scheduled({ schedule: "*/5 * * * *" }),
     ],
-    workersDev: false,
+    workersDev: true,
     previewUrls: false,
     observability: {
       enabled: true,
