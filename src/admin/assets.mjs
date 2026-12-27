@@ -52,6 +52,18 @@ export const ADMIN_HTML = String.raw`<!doctype html>
           <article class="stat-card"><span class="stat-label">待核验</span><strong id="stat-pending">—</strong><span class="stat-hint">等待人工确认的证据</span></article>
         </section>
 
+        <section class="erasure-diagnostics" id="erasure-diagnostics" hidden aria-labelledby="erasure-diagnostics-title">
+          <div class="diagnostics-heading">
+            <div>
+              <h2 id="erasure-diagnostics-title">清理运维统计</h2>
+              <p>以下数字是整个系统累计的失败尝试次数，不是失败人物数量；不会显示或保存具体人物、文件或对象信息。</p>
+            </div>
+            <button class="button light" id="erasure-diagnostics-refresh" type="button">刷新统计</button>
+          </div>
+          <div class="diagnostics-grid" id="erasure-diagnostics-grid" aria-live="polite"></div>
+          <p class="diagnostics-status" id="erasure-diagnostics-status" role="status">正在读取全局统计…</p>
+        </section>
+
         <section class="list-panel">
           <div class="list-heading">
             <div><h2>档案列表</h2><p id="list-caption">正在读取档案…</p></div>
@@ -247,6 +259,17 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .stat-label { color: #81877e; font-size: 11px; }
 .stat-card strong { font-family: Georgia,serif; font-size: 29px; line-height: 1.2; font-weight: 500; margin: 7px 0 3px; color: #37443a; }
 .stat-hint { color: #a3a69e; font-size: 10px; }
+.erasure-diagnostics { margin: 0 0 25px; padding: 17px 18px 13px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.diagnostics-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 13px; }
+.diagnostics-heading h2 { margin: 0 0 5px; font-family: Georgia,"Songti SC",serif; font-size: 18px; font-weight: 500; }
+.diagnostics-heading p { max-width: 720px; margin: 0; color: #92988e; font-size: 10px; line-height: 1.6; }
+.diagnostics-heading .button { flex: 0 0 auto; min-height: 33px; }
+.diagnostics-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+.diagnostic-stat { min-width: 0; padding: 10px 11px; border: 1px solid #eeeee8; border-radius: 7px; background: #fcfcfa; display: grid; gap: 5px; }
+.diagnostic-stat strong { color: #425546; font-family: Georgia,serif; font-size: 22px; line-height: 1.2; font-weight: 500; font-variant-numeric: tabular-nums; }
+.diagnostic-stat span { color: #899086; font-size: 9px; }
+.diagnostics-status { margin: 9px 0 0; color: #a0a59b; font-size: 9px; }
+#erasure-diagnostics-refresh:disabled { opacity: .55; cursor: wait; }
 .list-panel { border: 1px solid var(--line); border-radius: 10px; background: #fff; overflow: hidden; }
 .list-heading { padding: 20px 22px 15px; display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .list-heading h2 { font-family: Georgia,"Songti SC",serif; font-size: 19px; font-weight: 500; margin: 0 0 5px; }
@@ -400,6 +423,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
   .page { padding: 35px 25px 25px; }
   .footer { padding-left: 25px; padding-right: 25px; }
   .stat-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .diagnostics-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .person-meta { display: none; }
 }
 @media (max-width: 640px) {
@@ -422,6 +446,13 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
   .intro { max-width: 240px; line-height: 1.55; font-size: 11px; }
   .page-heading > .button { min-height: 36px; padding: 0 10px; font-size: 10px; white-space: nowrap; }
   .stat-grid { gap: 8px; margin-bottom: 16px; }
+  .diagnostics-heading { align-items: flex-start; }
+  .diagnostics-heading h2 { font-size: 16px; }
+  .diagnostics-heading p { font-size: 9px; }
+  .erasure-diagnostics { padding: 13px 12px 11px; margin-bottom: 16px; }
+  .diagnostics-grid { gap: 6px; }
+  .diagnostic-stat { padding: 8px; }
+  .diagnostic-stat strong { font-size: 19px; }
   .stat-card { min-height: 91px; padding: 12px 13px; }
   .stat-card strong { font-size: 25px; margin: 5px 0 2px; }
   .stat-label, .stat-hint { font-size: 9px; }
@@ -461,7 +492,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false };
+  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -558,6 +589,47 @@ export const ADMIN_JS = String.raw`(() => {
     $("#stat-profiles").textContent = String(active.reduce((sum, person) => sum + Number(person.profileCount || 0), 0));
     $("#stat-evidence").textContent = String(active.reduce((sum, person) => sum + Number(person.evidenceCount || 0), 0));
     $("#stat-pending").textContent = String(active.reduce((sum, person) => sum + Number(person.unreviewedEvidenceCount || 0), 0));
+  }
+
+  function renderErasureDiagnostics(diagnostics) {
+    const items = [
+      ["configurationFailures", "存储配置问题"],
+      ["bucketTopologyBlocks", "Bucket 拓扑阻止"],
+      ["inventoryScopeBlocks", "对象范围异常"],
+      ["listingFailures", "对象列表失败"],
+      ["objectDeleteFailures", "对象删除失败"],
+      ["databaseFailures", "数据库失败"],
+      ["unexpectedFailures", "其他异常"],
+    ];
+    const container = $("#erasure-diagnostics-grid");
+    container.replaceChildren();
+    const formatter = new Intl.NumberFormat("zh-CN");
+    for (const [key, label] of items) {
+      const card = element("article", "diagnostic-stat");
+      card.append(element("strong", "", formatter.format(Number(diagnostics[key]) || 0)));
+      card.append(element("span", "", label));
+      container.append(card);
+    }
+  }
+
+  async function loadErasureDiagnostics() {
+    if (!state.isOwner || state.diagnosticsLoading) return;
+    state.diagnosticsLoading = true;
+    const button = $("#erasure-diagnostics-refresh");
+    const status = $("#erasure-diagnostics-status");
+    button.disabled = true;
+    button.textContent = "正在刷新…";
+    try {
+      const result = await api("/api/admin/person-erasure/diagnostics");
+      renderErasureDiagnostics(result.diagnostics);
+      status.textContent = "已更新。所有数值均为全局累计失败尝试次数。";
+    } catch {
+      status.textContent = "暂时无法读取全局统计；不会影响人物档案操作。";
+    } finally {
+      state.diagnosticsLoading = false;
+      button.disabled = false;
+      button.textContent = "刷新统计";
+    }
   }
 
   function renderPeople() {
@@ -1530,6 +1602,7 @@ export const ADMIN_JS = String.raw`(() => {
   });
   $("#evidence-edit-form").addEventListener("submit", submitEvidenceRevision);
   $("#refresh-button").addEventListener("click", loadPeople);
+  $("#erasure-diagnostics-refresh").addEventListener("click", loadErasureDiagnostics);
   $("#show-archived").addEventListener("change", (event) => {
     state.includeArchived = event.target.checked;
     loadPeople();
@@ -1569,6 +1642,10 @@ export const ADMIN_JS = String.raw`(() => {
       state.isOwner = identity.admin?.role === "owner";
     } catch (error) {
       toast(error.message, true);
+    }
+    if (state.isOwner) {
+      $("#erasure-diagnostics").hidden = false;
+      await loadErasureDiagnostics();
     }
     await loadPeople();
   }

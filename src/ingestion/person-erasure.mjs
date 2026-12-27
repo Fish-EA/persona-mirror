@@ -3,6 +3,47 @@ import { erasePersonStoredObjects } from "../storage/object-operations.mjs";
 const PERSON_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 export const PERSON_ERASURE_RECOVERY_BATCH_SIZE = 1;
 
+const ERASURE_DIAGNOSTIC_COLUMN_BY_ERROR = Object.freeze({
+  storage_not_configured: "configuration_failures",
+  tigris_storage_required: "configuration_failures",
+  storage_bucket_inspection_unavailable: "configuration_failures",
+  storage_bucket_inspection_rejected: "configuration_failures",
+  storage_fork_topology_requires_manual_review: "bucket_topology_blocks",
+  storage_object_key_outside_person_prefix_requires_review: "inventory_scope_blocks",
+  storage_listing_prefix_mismatch: "inventory_scope_blocks",
+  storage_version_listing_failed: "listing_failures",
+  storage_object_listing_failed: "listing_failures",
+  storage_soft_delete_listing_failed: "listing_failures",
+  storage_soft_delete_listing_unverified: "listing_failures",
+  storage_version_listing_invalid: "listing_failures",
+  storage_object_listing_invalid: "listing_failures",
+  storage_listing_key_encoding_invalid: "listing_failures",
+  storage_version_delete_failed: "object_delete_failures",
+  storage_object_delete_failed: "object_delete_failures",
+  storage_soft_delete_purge_failed: "object_delete_failures",
+  person_erasure_not_pending: "database_failures",
+  person_erasure_database_failed: "database_failures",
+  person_erasure_processing_unavailable: "unexpected_failures",
+  storage_erasure_failed: "unexpected_failures",
+});
+
+async function recordPersonErasureFailure(DB, errorCode) {
+  const safeCode = Object.hasOwn(ERASURE_DIAGNOSTIC_COLUMN_BY_ERROR, errorCode)
+    ? errorCode : "person_erasure_processing_unavailable";
+  const column = ERASURE_DIAGNOSTIC_COLUMN_BY_ERROR[safeCode];
+  // This identifier comes only from the fixed allowlist. No person/object data
+  // or timestamp is passed into this global-only update.
+  try {
+    await DB.prepare(
+      "UPDATE person_erasure_diagnostics SET " + column + " = " + column +
+      " + 1 WHERE singleton = 'global'",
+    ).run();
+  } catch {
+    // Best-effort only; this is not an audit ledger.
+  }
+  return safeCode;
+}
+
 function statement(DB, sql, ...params) {
   return DB.prepare(sql).bind(...params);
 }
@@ -102,6 +143,14 @@ export async function processPendingPersonErasure(env, now = new Date().toISOStr
   eraseObjects = erasePersonStoredObjects,
 } = {}) {
   if (!env?.DB) return { processed: false, complete: false, errorCode: "database_not_configured" };
+
+  let stage = "database";
+  const fail = async (errorCode) => ({
+    processed: true,
+    complete: false,
+    errorCode: await recordPersonErasureFailure(env.DB, errorCode),
+  });
+
   try {
     const pending = await env.DB.prepare([
       "SELECT id FROM people WHERE erasure_status = 'pending'",
@@ -117,9 +166,6 @@ export async function processPendingPersonErasure(env, now = new Date().toISOStr
       return { processed: true, complete: false, waitingForActiveOperations: true };
     }
 
-    // The current storage-key invariant is people/{personId}/... . Reconcile
-    // both D1 references before scanning so a legacy/unexpected key cannot be
-    // silently orphaned when its metadata is later removed.
     const objectKeys = await env.DB.prepare([
       "SELECT object_key AS objectKey FROM storage_objects WHERE person_id = ?",
       "UNION",
@@ -129,26 +175,26 @@ export async function processPendingPersonErasure(env, now = new Date().toISOStr
     if ((objectKeys?.results || []).some((row) =>
       typeof row.objectKey !== "string" || !row.objectKey.startsWith(expectedPrefix)
     )) {
-      return { processed: true, complete: false, errorCode: "storage_object_key_outside_person_prefix_requires_review" };
+      return await fail("storage_object_key_outside_person_prefix_requires_review");
     }
 
+    stage = "storage";
     const storage = await eraseObjects({
       env, personId: pending.id, now: new Date(now), maxDeletes: 25,
     });
-    if (!storage?.ok) {
-      return { processed: true, complete: false, errorCode: storage?.errorCode || "storage_erasure_failed" };
-    }
+    if (!storage?.ok) return await fail(storage?.errorCode || "storage_erasure_failed");
+    // Bounded work and further pages are progress, not failed attempts.
     if (storage.complete !== true) {
       return { processed: true, complete: false, deletedObjects: Number(storage.deleted) || 0 };
     }
 
+    stage = "database";
     const result = await finalizePersonErasure(env.DB, pending.id, now);
-    if (!result.ok) {
-      return { processed: true, complete: false, errorCode: result.errorCode };
-    }
+    if (!result.ok) return await fail(result.errorCode || "person_erasure_database_failed");
     return { processed: true, complete: true, erasedObjectCount: Number(storage.deleted) || 0 };
   } catch {
-    // Do not persist or return raw errors: they may contain keys, IDs or provider details.
-    return { processed: true, complete: false, errorCode: "person_erasure_processing_unavailable" };
+    return await fail(stage === "database"
+      ? "person_erasure_database_failed"
+      : "person_erasure_processing_unavailable");
   }
 }

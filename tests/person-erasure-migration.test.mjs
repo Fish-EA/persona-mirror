@@ -60,6 +60,12 @@ const python = [
   "columns = [row[1] for row in db.execute('PRAGMA table_info(person_erasure_metrics)')]",
   "assert columns == ['singleton', 'completed_count'], columns",
   "assert db.execute('SELECT singleton, completed_count FROM person_erasure_metrics').fetchall() == [('global', 0)]",
+  "diagnostic_columns = [row[1] for row in db.execute('PRAGMA table_info(person_erasure_diagnostics)')]",
+  "assert diagnostic_columns == ['singleton','configuration_failures','bucket_topology_blocks','inventory_scope_blocks','listing_failures','object_delete_failures','database_failures','unexpected_failures'], diagnostic_columns",
+  "assert db.execute('SELECT * FROM person_erasure_diagnostics').fetchall() == [('global',0,0,0,0,0,0,0)]",
+  "must_abort('DELETE FROM person_erasure_diagnostics WHERE singleton = ?', ('global',), 'global erasure diagnostics cannot be deleted')",
+  "must_abort('INSERT INTO person_erasure_diagnostics (singleton) VALUES (?)', ('person-row',), 'CHECK constraint failed')",
+  "assert db.execute('SELECT COUNT(*) FROM person_erasure_diagnostics').fetchone()[0] == 1",
   "print('migration 0006 SQLite checks passed')",
 ].join("\n");
 

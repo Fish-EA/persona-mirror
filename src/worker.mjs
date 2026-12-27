@@ -1952,6 +1952,43 @@ async function handleAdminPage(request, env, ctx, url) {
   return response;
 }
 
+async function handlePersonErasureDiagnostics(request, env, admin) {
+  if (request.method !== "GET") {
+    return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET" });
+  }
+  if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
+
+  try {
+    const row = await env.DB.prepare([
+      "SELECT configuration_failures AS configurationFailures,",
+      "bucket_topology_blocks AS bucketTopologyBlocks,",
+      "inventory_scope_blocks AS inventoryScopeBlocks,",
+      "listing_failures AS listingFailures,",
+      "object_delete_failures AS objectDeleteFailures,",
+      "database_failures AS databaseFailures,",
+      "unexpected_failures AS unexpectedFailures",
+      "FROM person_erasure_diagnostics WHERE singleton = 'global' LIMIT 1",
+    ].join(" ")).first();
+    if (!row) return json({ ok: false, error: "person_erasure_diagnostics_unavailable" }, 503);
+
+    const fields = [
+      "configurationFailures", "bucketTopologyBlocks", "inventoryScopeBlocks",
+      "listingFailures", "objectDeleteFailures", "databaseFailures", "unexpectedFailures",
+    ];
+    const diagnostics = {};
+    for (const field of fields) {
+      const value = Number(row[field]);
+      if (!Number.isSafeInteger(value) || value < 0) {
+        return json({ ok: false, error: "person_erasure_diagnostics_unavailable" }, 503);
+      }
+      diagnostics[field] = value;
+    }
+    return json({ ok: true, diagnostics });
+  } catch {
+    return json({ ok: false, error: "person_erasure_diagnostics_unavailable" }, 503);
+  }
+}
+
 async function handleAdmin(request, env, ctx, url) {
   // Cloudflare Access authentication and an application-level exact email
   // allowlist are both required. No management route is available by default.
@@ -1964,6 +2001,9 @@ async function handleAdmin(request, env, ctx, url) {
 
   if (path === "/api/admin/me" && request.method === "GET") {
     return json({ ok: true, admin });
+  }
+  if (path === "/api/admin/person-erasure/diagnostics") {
+    return handlePersonErasureDiagnostics(request, env, admin);
   }
   if (path === "/api/admin/people") {
     return handlePeopleCollection(request, env, admin, url);

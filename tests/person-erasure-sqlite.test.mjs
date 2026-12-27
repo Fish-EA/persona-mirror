@@ -44,6 +44,7 @@ const python = [
   "add('UPDATE people SET erasure_status = ?, erasure_requested_at = ?, updated_at = ? WHERE id = ?', ('pending','t2','t2','person-test'))",
   "add('UPDATE ingestion_jobs SET status = ?, cancelled_at = ?, completed_at = ?, updated_at = ?, started_at = NULL, lease_expires_at = NULL, lease_token = NULL WHERE id = ?', ('cancelled','t2','t2','t2','job-1'))",
   "add('UPDATE share_links SET revoked_at = ? WHERE id = ?', ('t2','share-1'))",
+  "add('UPDATE person_erasure_diagnostics SET configuration_failures = 2, listing_failures = 3 WHERE singleton = ?', ('global',))",
   "db.commit()",
   "batch = json.load(sys.stdin)",
   "db.execute('BEGIN')",
@@ -87,6 +88,7 @@ const python = [
   "assert db.execute('SELECT COUNT(*) FROM audit_log WHERE id = ?', ('audit-other',)).fetchone()[0] == 1",
   "assert db.execute('SELECT singleton, completed_count FROM person_erasure_metrics').fetchall() == [('global', 1)]",
   "assert [row[1] for row in db.execute('PRAGMA table_info(person_erasure_metrics)')] == ['singleton','completed_count']",
+  "assert db.execute('SELECT singleton, configuration_failures, bucket_topology_blocks, inventory_scope_blocks, listing_failures, object_delete_failures, database_failures, unexpected_failures FROM person_erasure_diagnostics').fetchall() == [('global',2,0,0,3,0,0,0)]",
   "print(json.dumps({'results':results,'otherPersonPreserved':True,'globalMetric':1,'remaining':remaining}))",
 ].join("\n");
 

@@ -370,3 +370,12 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 真实 D1 migration 0006 未 apply；Worker 仍 Version 21；没有真实对象/人物清理；无 DNS / 路由 / 正式域名变化。
 - 声音采样、录音、IndexedDB、声音 ZIP 与 ATiLink 声音包仍保持原样。
 - 新窗口接手时请读上述两份新增文档，并实时核对 GitHub 最新 HEAD / CI 与 Cloudflare 部署状态。
+
+## 16. 全局匿名化清理故障计数实现（2026-12-27）
+
+- 已在 feature/cloud-foundation 分支把 docs/PERSON_ERASURE_DIAGNOSTICS.md 从设计稿落实为代码：扩展未应用的 migration 0006，新增仅含 singleton='global' 与七类累计失败尝试计数的表。
+- 清理处理器使用固定错误码 allowlist；每次失败尝试最多递增一个类别。未知供应商错误只计入 unexpected_failures，原始错误文本不会写入诊断表；对象分页续跑、等待在途上传和正常 pending 不计为失败。
+- 新增 Owner-only 只读接口 GET /api/admin/person-erasure/diagnostics，仅返回七个聚合整数；管理首页新增独立的全局统计面板，不把诊断放入任何人物详情。
+- 测试覆盖计数分类、未知错误脱敏、不同人物共用同一 global 计数行、进度/等待不计失败、migration 单行约束与人物擦除后诊断行保留，以及 API 的 Owner / Access / HTTP 方法保护。
+- 当前变更仅是 Git 分支代码、测试和文档；migration 0006 仍未 apply，Worker 仍未 deploy，未请求真实 Tigris、未上传或删除真实对象，未修改 DNS、fishe.qzz.io、Worker Route、Custom Domain、Preview 或声音采样内容。
+- 本次提交的 CI 以提交后最新 GitHub Actions 记录为准；交接时重新读取当前 HEAD 和最新 run，不沿用旧的 121/121 成绩作为本次实现的验证结果。

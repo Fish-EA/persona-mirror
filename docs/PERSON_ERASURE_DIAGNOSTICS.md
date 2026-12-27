@@ -1,6 +1,6 @@
 # 人物级清理：匿名化故障诊断设计
 
-状态：**设计稿，尚未实现。** 当前代码不会持久化逐人错误详情；人物清理失败时只保留 pending 状态。本文拟定一个不关联个人的全局诊断方案，供后续实现前复核。
+状态：**已在 feature/cloud-foundation 分支实现，尚未部署。** migration 0006 尚未应用；真实 D1、Worker 与 Tigris 均未变更。本文同时记录实现约束和验收要求。
 
 ## 1. 设计目标
 
@@ -91,6 +91,16 @@
 
 - Migration 0006 尚未应用；若决定采用本方案，可以在真实 apply 前把单行诊断表纳入未应用的 0006，再重新跑 SQLite migration 与 D1 batch 测试。
 - 若 0006 已经应用，必须新增后续迁移，不能修改已应用迁移。
-- 当前实现尚未增加诊断表、计数更新代码、管理 API 或 UI；本文仅是设计，不代表这些能力已经可用。
+- 分支实现已增加 migration 0006 中的 person_erasure_diagnostics 单行计数表、清理任务失败分类与 best-effort 更新、GET /api/admin/person-erasure/diagnostics Owner-only 只读接口，以及管理首页独立统计面板。真实 D1 尚未 apply，Worker 尚未 deploy，因此线上尚不可用。
 - 全局计数无法定位具体 pending 项。如果需要“当前故障的精确根因”，就会与不保留逐人可关联诊断之间产生冲突；必须先向 Owner 公开说明并重新确认政策，不得暗中增加逐人日志。
 
+
+
+## 8. 当前实现说明
+
+- 数据表仅有 singleton='global' 这一行和七个非负整数计数列；主键与 CHECK 约束阻止出现第二个有效 singleton，触发器阻止删除该全局行。
+- Worker 仅在一次清理尝试确定失败类别后递增一个计数。计数 SQL 只包含固定列名和 singleton='global'，没有人物 ID 或对象标识参数。
+- API：GET /api/admin/person-erasure/diagnostics。必须先通过 Cloudflare Access 和管理员白名单，且应用层再次要求 Owner；只返回七个聚合整数。其他管理员、未认证请求和非 GET 方法均被拒绝。
+- 管理页面中的“清理运维统计”独立于人物详情显示；提示文字明确说明数字代表失败尝试次数，不是失败人物数量。人物卡片和人物详情 API 不增加错误原因、最后尝试时间或逐人诊断字段。
+- 计数更新为 best-effort；D1 故障可能导致计数本身无法增加。计数不是完整审计账本，也不能用来定位某个人物。
+- 当前提交只改变分支代码、测试和文档，不会 apply migration 0006、部署 Worker、调用真实 Tigris 或更改 DNS / 域名 / 路由。

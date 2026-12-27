@@ -290,3 +290,24 @@ WHEN EXISTS (
   SELECT 1 FROM people WHERE id = NEW.person_id AND erasure_status = 'pending'
 )
 BEGIN SELECT RAISE(ABORT, 'person erasure is pending'); END;
+
+-- Global anonymous failure-attempt counters only. No person-linked dimensions.
+CREATE TABLE IF NOT EXISTS person_erasure_diagnostics (
+  singleton TEXT PRIMARY KEY CHECK (singleton = 'global'),
+  configuration_failures INTEGER NOT NULL DEFAULT 0 CHECK (configuration_failures >= 0 AND typeof(configuration_failures) = 'integer'),
+  bucket_topology_blocks INTEGER NOT NULL DEFAULT 0 CHECK (bucket_topology_blocks >= 0 AND typeof(bucket_topology_blocks) = 'integer'),
+  inventory_scope_blocks INTEGER NOT NULL DEFAULT 0 CHECK (inventory_scope_blocks >= 0 AND typeof(inventory_scope_blocks) = 'integer'),
+  listing_failures INTEGER NOT NULL DEFAULT 0 CHECK (listing_failures >= 0 AND typeof(listing_failures) = 'integer'),
+  object_delete_failures INTEGER NOT NULL DEFAULT 0 CHECK (object_delete_failures >= 0 AND typeof(object_delete_failures) = 'integer'),
+  database_failures INTEGER NOT NULL DEFAULT 0 CHECK (database_failures >= 0 AND typeof(database_failures) = 'integer'),
+  unexpected_failures INTEGER NOT NULL DEFAULT 0 CHECK (unexpected_failures >= 0 AND typeof(unexpected_failures) = 'integer')
+);
+INSERT OR IGNORE INTO person_erasure_diagnostics (
+  singleton, configuration_failures, bucket_topology_blocks,
+  inventory_scope_blocks, listing_failures, object_delete_failures,
+  database_failures, unexpected_failures
+) VALUES ('global', 0, 0, 0, 0, 0, 0, 0);
+
+CREATE TRIGGER IF NOT EXISTS person_erasure_diagnostics_no_delete
+BEFORE DELETE ON person_erasure_diagnostics
+BEGIN SELECT RAISE(ABORT, 'global erasure diagnostics cannot be deleted'); END;

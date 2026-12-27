@@ -21,6 +21,16 @@ function makeDb() {
     shareLinks: [],
     writes: 0,
     rateCount: 0,
+    diagnosticIncrements: [],
+    erasureDiagnostics: {
+      configuration_failures: 0,
+      bucket_topology_blocks: 0,
+      inventory_scope_blocks: 0,
+      listing_failures: 0,
+      object_delete_failures: 0,
+      database_failures: 0,
+      unexpected_failures: 0,
+    },
   };
 
   function asPerson(row) {
@@ -48,6 +58,17 @@ function makeDb() {
       return {
         bind(...values) { params = values; return this; },
         async first() {
+          if (sql.includes("FROM person_erasure_diagnostics")) {
+            return {
+              configurationFailures: state.erasureDiagnostics.configuration_failures,
+              bucketTopologyBlocks: state.erasureDiagnostics.bucket_topology_blocks,
+              inventoryScopeBlocks: state.erasureDiagnostics.inventory_scope_blocks,
+              listingFailures: state.erasureDiagnostics.listing_failures,
+              objectDeleteFailures: state.erasureDiagnostics.object_delete_failures,
+              databaseFailures: state.erasureDiagnostics.database_failures,
+              unexpectedFailures: state.erasureDiagnostics.unexpected_failures,
+            };
+          }
           if (sql.includes("FROM ingestion_jobs j") && sql.includes("j.status = 'queued'")) {
             const job = state.importJobs.find((item) => {
               if (item.job_type !== "import" || item.status !== "queued" ||
@@ -376,6 +397,15 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
+          const diagnosticMatch = /^UPDATE person_erasure_diagnostics SET ([a-z_]+)/.exec(sql);
+          if (diagnosticMatch) {
+            const column = diagnosticMatch[1];
+            if (!sql.includes(" = " + column + " + 1 WHERE singleton = 'global'") ||
+                !Object.hasOwn(state.erasureDiagnostics, column)) throw new Error("unknown diagnostic column");
+            state.erasureDiagnostics[column] += 1;
+            state.diagnosticIncrements.push({ column, sql, params });
+            return { success: true, meta: { changes: 1 } };
+          }
           if (sql.startsWith("UPDATE people SET erasure_status = 'pending'")) {
             const row = state.people.find((item) => item.id === params[2] &&
               (item.erasure_status || "active") === "active");
@@ -756,6 +786,52 @@ test("admin identity endpoint is closed without Cloudflare Access", async () => 
   );
   assert.equal(response.status, 401);
   assert.equal((await response.json()).error, "cloudflare_access_required");
+});
+
+test("person erasure diagnostics are anonymous, read-only, and Owner-only", async () => {
+  const DB = makeDb();
+  Object.assign(DB.state.erasureDiagnostics, {
+    configuration_failures: 2, bucket_topology_blocks: 1, inventory_scope_blocks: 3,
+    listing_failures: 4, object_delete_failures: 5, database_failures: 6,
+    unexpected_failures: 7,
+  });
+  const env = envFor(DB);
+  let response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/person-erasure/diagnostics"),
+    env, ownerContext,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await response.json()).diagnostics, {
+    configurationFailures: 2, bucketTopologyBlocks: 1, inventoryScopeBlocks: 3,
+    listingFailures: 4, objectDeleteFailures: 5, databaseFailures: 6, unexpectedFailures: 7,
+  });
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/person-erasure/diagnostics", { method: "POST" }),
+    env, ownerContext,
+  );
+  assert.equal(response.status, 405);
+  assert.equal((await response.json()).error, "method_not_allowed");
+
+  DB.state.admins.push({
+    id: "admin-diagnostics", email: "admin@example.com", role: "admin",
+    auth_provider: "cloudflare_access", is_active: 1,
+  });
+  const adminEnv = { ...env, ADMIN_EMAIL_ALLOWLIST: "owner@example.com,admin@example.com" };
+  const adminContext = { access: { getIdentity: async () => ({ email: "admin@example.com" }) } };
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/person-erasure/diagnostics"),
+    adminEnv, adminContext,
+  );
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "owner_required");
+
+  response = await worker.fetch(
+    new Request("https://dev.example.test/api/admin/person-erasure/diagnostics"),
+    env, {},
+  );
+  assert.equal(response.status, 401);
 });
 
 test("admin API requires explicit allowlist configuration", async () => {
@@ -1861,6 +1937,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(response.headers.get("content-type"), /javascript/);
   const script = await response.text();
   assert.match(script, /\/api\/admin\/people/);
+  assert.match(script, /\/api\/admin\/person-erasure\/diagnostics/);
+  assert.match(script, /loadErasureDiagnostics/);
   assert.match(script, /\/evidence\?/);
   assert.match(script, /\/evidence\//);
   assert.match(script, /loadEvidence/);
@@ -1900,6 +1978,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(html, /id="import-upload-button"/);
   assert.match(html, /id="import-job-list"/);
   assert.match(html, /id="erase-section"/);
+  assert.match(html, /id="erasure-diagnostics"/);
+  assert.match(html, /全局累计的失败尝试次数/);
   assert.match(html, /id="erase-button"/);
   assert.match(html, /id="erase-check-button"/);
   const css = await (await worker.fetch(

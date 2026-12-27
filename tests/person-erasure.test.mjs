@@ -11,7 +11,21 @@ function makeDb({
   activeOperationCount = 0,
   objectKeys = [],
 } = {}) {
-  const state = { batches: [], firstCalls: 0 };
+  const state = {
+    batches: [],
+    firstCalls: 0,
+    pendingPersonId,
+    diagnosticIncrements: [],
+    diagnostics: {
+      configuration_failures: 0,
+      bucket_topology_blocks: 0,
+      inventory_scope_blocks: 0,
+      listing_failures: 0,
+      object_delete_failures: 0,
+      database_failures: 0,
+      unexpected_failures: 0,
+    },
+  };
   return {
     state,
     prepare(sql) {
@@ -27,7 +41,7 @@ function makeDb({
         async first() {
           state.firstCalls += 1;
           if (sql.includes("SELECT id FROM people WHERE erasure_status = 'pending'")) {
-            return pendingPersonId ? { id: pendingPersonId } : null;
+            return state.pendingPersonId ? { id: state.pendingPersonId } : null;
           }
           if (sql.includes("SELECT COUNT(*) AS activeCount FROM person_storage_operations")) {
             return { activeCount: activeOperationCount };
@@ -39,6 +53,16 @@ function makeDb({
             return { results: objectKeys.map((objectKey) => ({ objectKey })) };
           }
           return { results: [] };
+        },
+        async run() {
+          const match = /^UPDATE person_erasure_diagnostics SET ([a-z_]+)/.exec(sql);
+          if (!match || !sql.includes(" = " + match[1] + " + 1 WHERE singleton = 'global'") ||
+              !Object.hasOwn(state.diagnostics, match[1])) {
+            throw new Error("unexpected diagnostic SQL");
+          }
+          state.diagnostics[match[1]] += 1;
+          state.diagnosticIncrements.push({ column: match[1], sql, params: [] });
+          return { success: true, meta: { changes: 1 } };
         },
       };
       return statement;
@@ -104,6 +128,7 @@ test("pending erasure retries object deletion and does not touch D1 until storag
   assert.deepEqual(result, { processed: true, complete: false, deletedObjects: 25 });
   assert.equal(calls, 1);
   assert.equal(DB.state.batches.length, 0);
+  assert.equal(DB.state.diagnosticIncrements.length, 0);
 });
 
 test("pending erasure waits for in-flight upload leases before scanning Tigris", async () => {
@@ -115,6 +140,7 @@ test("pending erasure waits for in-flight upload leases before scanning Tigris",
   assert.deepEqual(result, { processed: true, complete: false, waitingForActiveOperations: true });
   assert.equal(eraseCalls, 0);
   assert.equal(DB.state.batches.length, 0);
+  assert.equal(DB.state.diagnosticIncrements.length, 0);
 });
 
 test("pending erasure completes storage first and then finalizes D1 once", async () => {
@@ -125,6 +151,7 @@ test("pending erasure completes storage first and then finalizes D1 once", async
   assert.deepEqual(result, { processed: true, complete: true, erasedObjectCount: 3 });
   assert.equal(DB.state.batches.length, 1);
   assert.equal(DB.state.batches[0].at(-1).sql, "DELETE FROM people WHERE id = ? AND erasure_status = 'pending'");
+  assert.equal(DB.state.diagnosticIncrements.length, 0);
 });
 
 test("erasure refuses to delete D1 metadata when a referenced object key escapes the person prefix", async () => {
@@ -140,6 +167,8 @@ test("erasure refuses to delete D1 metadata when a referenced object key escapes
   });
   assert.equal(eraseCalls, 0);
   assert.equal(DB.state.batches.length, 0);
+  assert.equal(DB.state.diagnostics.inventory_scope_blocks, 1);
+  assert.equal(DB.state.diagnosticIncrements.length, 1);
 });
 
 test("storage failure keeps the person pending and exposes only a safe error code", async () => {
@@ -151,6 +180,8 @@ test("storage failure keeps the person pending and exposes only a safe error cod
     processed: true, complete: false, errorCode: "storage_version_delete_failed",
   });
   assert.equal(DB.state.batches.length, 0);
+  assert.equal(DB.state.diagnostics.object_delete_failures, 1);
+  assert.equal(DB.state.diagnosticIncrements.length, 1);
   assert.doesNotMatch(JSON.stringify(result), /secret path and key/);
 });
 
@@ -163,4 +194,53 @@ test("no pending person means no object-store or D1 write work", async () => {
   assert.deepEqual(result, { processed: false, complete: false });
   assert.equal(eraseCalls, 0);
   assert.equal(DB.state.batches.length, 0);
+});
+
+test("each allowlisted erasure error increments exactly one global category", async () => {
+  const cases = [
+    ["storage_not_configured", "configuration_failures", false],
+    ["storage_fork_topology_requires_manual_review", "bucket_topology_blocks", false],
+    ["storage_listing_prefix_mismatch", "inventory_scope_blocks", false],
+    ["storage_object_listing_invalid", "listing_failures", false],
+    ["storage_soft_delete_purge_failed", "object_delete_failures", false],
+    ["person_erasure_not_pending", "database_failures", true],
+  ];
+  for (const [errorCode, expectedColumn, databaseFailure] of cases) {
+    const DB = makeDb({ finalDeleteChanges: databaseFailure ? 0 : 1 });
+    const result = await processPendingPersonErasure({ DB }, "2026-12-27T10:00:00.000Z", {
+      eraseObjects: async () => databaseFailure
+        ? ({ ok: true, complete: true, deleted: 0 })
+        : ({ ok: false, errorCode }),
+    });
+    assert.equal(result.complete, false);
+    assert.equal(DB.state.diagnostics[expectedColumn], 1, errorCode);
+    assert.equal(DB.state.diagnosticIncrements.length, 1, errorCode);
+    assert.equal(Object.values(DB.state.diagnostics).filter((value) => value > 0).length, 1, errorCode);
+  }
+});
+
+test("unknown provider errors become one anonymous unexpected count without retaining raw text", async () => {
+  const DB = makeDb();
+  const raw = "AccessDenied: person-secret/object-key/private-message";
+  const result = await processPendingPersonErasure({ DB }, "2026-12-27T10:00:00.000Z", {
+    eraseObjects: async () => ({ ok: false, errorCode: raw, errorMessage: raw }),
+  });
+  assert.equal(result.errorCode, "person_erasure_processing_unavailable");
+  assert.equal(DB.state.diagnostics.unexpected_failures, 1);
+  assert.equal(DB.state.diagnosticIncrements.length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /person-secret|object-key|private-message/);
+  assert.doesNotMatch(DB.state.diagnosticIncrements[0].sql, /person-secret|object-key|private-message/);
+  assert.deepEqual(DB.state.diagnosticIncrements[0].params, []);
+});
+
+test("different pending people increment the same global counter without identity parameters", async () => {
+  const DB = makeDb({ pendingPersonId: "person-one" });
+  const failStorage = async () => ({ ok: false, errorCode: "storage_not_configured" });
+  await processPendingPersonErasure({ DB }, "2026-12-27T10:00:00.000Z", { eraseObjects: failStorage });
+  DB.state.pendingPersonId = "person-two";
+  await processPendingPersonErasure({ DB }, "2026-12-27T10:01:00.000Z", { eraseObjects: failStorage });
+  assert.equal(DB.state.diagnostics.configuration_failures, 2);
+  assert.equal(DB.state.diagnosticIncrements.length, 2);
+  assert.equal(DB.state.diagnosticIncrements[0].sql, DB.state.diagnosticIncrements[1].sql);
+  assert.doesNotMatch(DB.state.diagnosticIncrements.map((item) => item.sql).join(" "), /person-one|person-two/);
 });
