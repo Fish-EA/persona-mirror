@@ -41,6 +41,25 @@ function xmlTag(xml, name) {
   return match ? decodeXmlEntities(match[1].trim()) : null;
 }
 
+function parseListingTruncation(xml, expectedRoot, paginationMarker) {
+  const source = String(xml || "");
+  const rootOpen = new RegExp("<" + expectedRoot + "(?:\\s[^>]*)?>");
+  const rootClose = new RegExp("</" + expectedRoot + "\\s*>");
+  if (!rootOpen.test(source) || !rootClose.test(source)) {
+    throw new Error("storage_listing_document_invalid");
+  }
+  const value = xmlTag(source, "IsTruncated");
+  if (value !== "true" && value !== "false") {
+    throw new Error("storage_listing_truncation_flag_missing");
+  }
+  const isTruncated = value === "true";
+  const nextMarker = xmlTag(source, paginationMarker);
+  if (isTruncated && !nextMarker) {
+    throw new Error("storage_listing_pagination_marker_missing");
+  }
+  return { isTruncated, nextMarker };
+}
+
 function decodeListedKey(value, encodingType) {
   const decoded = decodeXmlEntities(value);
   if (encodingType !== "url") return decoded;
@@ -52,6 +71,8 @@ function decodeListedKey(value, encodingType) {
 }
 
 function parseObjectVersionListing(xml) {
+  const { isTruncated, nextMarker: nextKeyMarker } =
+    parseListingTruncation(xml, "ListVersionsResult", "NextKeyMarker");
   const encodingType = xmlTag(xml, "EncodingType");
   const items = [];
   for (const [tag, kind] of [["Version", "version"], ["DeleteMarker", "delete_marker"]]) {
@@ -71,13 +92,15 @@ function parseObjectVersionListing(xml) {
   }
   return {
     items,
-    isTruncated: xmlTag(xml, "IsTruncated") === "true",
-    nextKeyMarker: xmlTag(xml, "NextKeyMarker"),
+    isTruncated,
+    nextKeyMarker,
     nextVersionIdMarker: xmlTag(xml, "NextVersionIdMarker"),
   };
 }
 
 function parseObjectKeyListing(xml) {
+  const { isTruncated, nextMarker: nextContinuationToken } =
+    parseListingTruncation(xml, "ListBucketResult", "NextContinuationToken");
   const encodingType = xmlTag(xml, "EncodingType");
   const keys = [];
   for (const match of String(xml || "").matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
@@ -87,8 +110,8 @@ function parseObjectKeyListing(xml) {
   }
   return {
     keys,
-    isTruncated: xmlTag(xml, "IsTruncated") === "true",
-    nextContinuationToken: xmlTag(xml, "NextContinuationToken"),
+    isTruncated,
+    nextContinuationToken,
   };
 }
 
