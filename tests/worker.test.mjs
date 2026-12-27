@@ -799,7 +799,7 @@ function makeDb() {
           } else if (sql.startsWith("INSERT INTO persona_profiles")) {
             const person = state.people.find((item) => item.id === params[1] && !item.archived_at &&
               (item.erasure_status || "active") === "active");
-            const existing = state.profiles.some((item) => item.person_id === params[6] && !item.archived_at);
+            const existing = state.profiles.some((item) => item.person_id === params[5] && !item.archived_at);
             if (person && !existing) state.profiles.push({
               id: params[0], person_id: params[1], title: "默认人格档案",
               current_revision_id: null, created_at: params[2], updated_at: params[3], archived_at: null,
