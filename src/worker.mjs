@@ -682,6 +682,96 @@ async function handlePersonEvidence(request, env, url, personId) {
 }
 
 
+
+function createShareToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function hashShareToken(token) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function handlePersonShareLinks(request, env, admin, url, personId) {
+  if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
+  if (!["GET", "POST"].includes(request.method)) return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
+  try {
+    const person = await env.DB.prepare("SELECT id FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active' LIMIT 1").bind(personId).first();
+    if (!person) return notFound();
+    if (request.method === "GET") {
+      const result = await env.DB.prepare([
+        "SELECT sl.id, sl.survey_mode AS surveyMode, sl.expires_at AS expiresAt,",
+        "sl.max_submissions AS maxSubmissions, sl.created_at AS createdAt, sl.revoked_at AS revokedAt,",
+        "(SELECT COUNT(*) FROM survey_submissions ss WHERE ss.share_link_id = sl.id) AS submissionCount",
+        "FROM share_links sl WHERE sl.person_id = ? ORDER BY sl.created_at DESC, sl.id DESC LIMIT 50",
+      ].join(" ")).bind(personId).all();
+      return json({ ok: true, shareLinks: result.results || [] });
+    }
+    if (!isSameOriginMutation(request, url)) return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+    const parsed = await readJsonBody(request, 4096);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.value;
+    const allowedKeys = new Set(["surveyMode", "expiresInDays", "maxSubmissions"]);
+    if (Object.keys(body).some((key) => !allowedKeys.has(key))) return json({ ok: false, error: "unsupported_share_link_field" }, 400);
+    const surveyMode = body.surveyMode === undefined ? "deep" : body.surveyMode;
+    if (!["quick", "deep"].includes(surveyMode)) return json({ ok: false, error: "invalid_share_survey_mode" }, 400);
+    const expiresInDays = body.expiresInDays === undefined ? 30 : body.expiresInDays;
+    if (expiresInDays !== null && (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365)) {
+      return json({ ok: false, error: "invalid_share_expiry_days" }, 400);
+    }
+    const maxSubmissions = body.maxSubmissions === undefined ? 1 : body.maxSubmissions;
+    if (!Number.isInteger(maxSubmissions) || maxSubmissions < 1 || maxSubmissions > 100) {
+      return json({ ok: false, error: "invalid_share_submission_limit" }, 400);
+    }
+    if (!await consumeWriteLimit(env.DB, admin.id)) return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    const token = createShareToken();
+    const tokenHash = await hashShareToken(token);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const expiresAt = expiresInDays === null ? null : new Date(Date.parse(now) + expiresInDays * 86400000).toISOString();
+    const details = JSON.stringify({ shareLinkId: id, surveyMode, expiresAt, maxSubmissions, permission: "survey_only" });
+    await env.DB.batch([
+      env.DB.prepare([
+        "INSERT INTO share_links (id, person_id, token_hash, permission, survey_mode, expires_at, max_submissions, created_by, created_at)",
+        "VALUES (?, ?, ?, 'survey_only', ?, ?, ?, ?, ?)",
+      ].join(" ")).bind(id, personId, tokenHash, surveyMode, expiresAt, maxSubmissions, admin.id, now),
+      env.DB.prepare("INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'share_link.create', 'person', ?, ?, ?)")
+        .bind(crypto.randomUUID(), admin.id, personId, details, now),
+    ]);
+    // Return raw token only once to the Owner; never persist it or its hash in logs/audit.
+    return json({ ok: true, shareLink: { id, surveyMode, expiresAt, maxSubmissions, createdAt: now, revokedAt: null, submissionCount: 0 }, path: "/s/" + token }, 201);
+  } catch (error) {
+    if (String(error?.message || "").includes("person erasure is pending")) return json({ ok: false, error: "person_erasure_in_progress" }, 409);
+    return json({ ok: false, error: "database_write_failed" }, 503);
+  }
+}
+async function handlePersonShareRevoke(request, env, admin, url, personId, shareId) {
+  if (admin.role !== "owner") return json({ ok: false, error: "owner_required" }, 403);
+  if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
+  if (!isSameOriginMutation(request, url)) return json({ ok: false, error: "cross_origin_request_blocked" }, 403);
+  try {
+    const person = await env.DB.prepare("SELECT id FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active' LIMIT 1").bind(personId).first();
+    if (!person) return notFound();
+    const link = await env.DB.prepare("SELECT id, revoked_at AS revokedAt FROM share_links WHERE id = ? AND person_id = ? LIMIT 1").bind(shareId, personId).first();
+    if (!link) return notFound();
+    if (link.revokedAt) return json({ ok: false, error: "share_link_already_revoked" }, 409);
+    if (!await consumeWriteLimit(env.DB, admin.id)) return json({ ok: false, error: "write_rate_limit_exceeded" }, 429);
+    const now = new Date().toISOString();
+    const batch = await env.DB.batch([
+      env.DB.prepare("UPDATE share_links SET revoked_at = ? WHERE id = ? AND person_id = ? AND revoked_at IS NULL").bind(now, shareId, personId),
+      env.DB.prepare([
+        "INSERT INTO audit_log (id, actor_id, action, target_type, target_id, details_json, created_at)",
+        "SELECT ?, ?, 'share_link.revoke', 'person', ?, ?, ?",
+        "WHERE EXISTS (SELECT 1 FROM share_links WHERE id = ? AND person_id = ? AND revoked_at = ?)",
+      ].join(" ")).bind(crypto.randomUUID(), admin.id, personId, JSON.stringify({ shareLinkId: shareId }), now, shareId, personId, now),
+    ]);
+    if (Number(batch?.[0]?.meta?.changes || 0) !== 1) return json({ ok: false, error: "share_link_changed_concurrently" }, 409);
+    return json({ ok: true, revokedAt: now });
+  } catch (error) {
+    if (String(error?.message || "").includes("person erasure is pending")) return json({ ok: false, error: "person_erasure_in_progress" }, 409);
+    return json({ ok: false, error: "database_write_failed" }, 503);
+  }
+}
+
 async function handlePersonImports(request, env, admin, url, personId) {
   if (request.method !== "GET" && request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "GET, POST" });
@@ -2014,6 +2104,12 @@ async function handleAdmin(request, env, ctx, url) {
   }
 
   const segments = path.split("/");
+  if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" && segments[3] === "people" && segments[4] && segments[5] === "shares" && segments[6] && segments[7] === "revoke") {
+    return handlePersonShareRevoke(request, env, admin, url, segments[4], segments[6]);
+  }
+  if (segments.length === 6 && segments[1] === "api" && segments[2] === "admin" && segments[3] === "people" && segments[4] && segments[5] === "shares") {
+    return handlePersonShareLinks(request, env, admin, url, segments[4]);
+  }
   if (segments.length === 8 && segments[1] === "api" && segments[2] === "admin" &&
       segments[3] === "people" && segments[4] && segments[5] === "imports" &&
       segments[6] && ["heartbeat", "complete", "fail", "cancel", "retry"].includes(segments[7])) {

@@ -102,6 +102,22 @@ export const ADMIN_HTML = String.raw`<!doctype html>
       <div class="detail-metrics" id="detail-metrics"></div>
       <label class="field"><span>人物名称</span><input id="detail-name" maxlength="80" required></label>
       <label class="field"><span>备注</span><textarea id="detail-notes" maxlength="1500" rows="4"></textarea></label>
+      <section class="share-section">
+        <div class="section-title"><div><h3>公开问卷分享</h3><p class="section-hint">为这个人物创建专属答题链接；可选速写版或深描版，并限制有效期和提交次数。</p></div><span id="share-link-count">0 条</span></div>
+        <div class="share-create-grid">
+          <label class="field"><span>问卷版本</span><select id="share-survey-mode"><option value="quick">速写版 · 52 题</option><option value="deep" selected>深描版 · 204 题</option></select></label>
+          <label class="field"><span>有效期</span><select id="share-expiry-days"><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option><option value="never">永不过期</option></select></label>
+          <label class="field"><span>最多提交次数</span><input id="share-max-submissions" type="number" min="1" max="100" step="1" value="1" inputmode="numeric"></label>
+        </div>
+        <p class="share-help">链接密钥只在创建时显示一次，数据库只保存密钥哈希。公开答题入口正在下一阶段接入；目前创建的链接暂时不能发给参与者。</p>
+        <div class="share-actions"><button class="button primary" id="share-create-button" type="button">创建分享链接</button></div>
+        <div class="share-created" id="share-created-result" hidden>
+          <label class="field"><span>新链接（仅创建时显示）</span><input id="share-created-url" type="text" readonly></label>
+          <div class="share-actions"><button class="button light" id="share-copy-button" type="button">复制链接</button></div>
+          <p class="share-help">请先自行保存。关闭人物详情后不会再次显示原始密钥；等公开问卷页面接通后再发送给参与者。</p>
+        </div>
+        <div class="share-link-list" id="share-link-list" aria-live="polite"><p class="import-empty">正在读取分享链接…</p></div>
+      </section>
       <section class="profile-section"><div class="section-title"><h3>人格档案</h3><span id="profile-count">0 条</span></div><div id="profile-list" class="profile-list"></div></section>
       <section class="import-section">
         <div class="section-title">
@@ -324,6 +340,23 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .metric { border-radius: 7px; background: #f6f7f3; padding: 11px 12px; display: grid; gap: 4px; }
 .metric strong { font-family: Georgia,serif; font-weight: 500; font-size: 21px; color: #425546; }
 .metric span { color: #899086; font-size: 10px; }
+.share-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
+.share-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px,1fr)); gap: 9px; }
+.share-create-grid .field { min-width: 0; margin: 0; }
+.share-create-grid .field > span, .share-created .field > span { font-size: 10px; margin-bottom: 6px; }
+.share-create-grid select, .share-create-grid input, .share-created input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid #e7e8e1; border-radius: 6px; background: white; color: #687166; padding: 6px 9px; font-size: 10px; }
+.share-help { color: #969d91; font-size: 9px; line-height: 1.6; margin: 9px 0; }
+.share-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 9px 0; }
+.share-created { border: 1px solid #e6e9e1; border-radius: 7px; padding: 10px; margin-top: 10px; background: #fafbf8; }
+.share-created .field { margin: 0; }
+.share-created input { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.share-link-list { display: grid; gap: 7px; margin-top: 10px; }
+.share-link-card { display: grid; gap: 6px; border: 1px solid #eeeee8; border-radius: 7px; padding: 10px; background: white; }
+.share-link-head { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.share-link-head strong { color: #525b51; font-size: 10px; }
+.share-link-meta { color: #93998f; font-size: 9px; line-height: 1.6; }
+.share-link-status { color: #627263; background: #f0f2ed; border-radius: 4px; padding: 4px 6px; font-size: 9px; }
+.share-link-status.expired, .share-link-status.revoked, .share-link-status.full { color: #9c5d54; background: #f6ecea; }
 .profile-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
 .section-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .section-title h3 { font-size: 12px; margin: 0; font-weight: 650; }
@@ -492,7 +525,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false };
+  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0 };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -519,6 +552,12 @@ export const ADMIN_JS = String.raw`(() => {
       admin_access_not_configured: "管理员访问尚未配置完整。",
       database_unavailable: "数据库暂时不可用，请稍后重试。",
       database_write_failed: "保存失败，数据没有完成写入。",
+      invalid_share_survey_mode: "问卷版本无效，请选择速写版或深描版。",
+      invalid_share_expiry_days: "有效期请设置为 1–365 天或永不过期。",
+      invalid_share_submission_limit: "最多提交次数必须为 1–100 的整数。",
+      unsupported_share_link_field: "分享链接设置包含不支持的字段。",
+      share_link_already_revoked: "该分享链接已经撤销。",
+      share_link_changed_concurrently: "链接状态刚刚发生变化，请刷新后重试。",
       write_rate_limit_exceeded: "操作过于频繁，请稍后再试。",
       cross_origin_request_blocked: "请求来源校验失败，请刷新页面后重试。",
       person_is_already_archived: "该档案已经归档。",
@@ -780,6 +819,7 @@ export const ADMIN_JS = String.raw`(() => {
     $("#detail-notes").disabled = pending;
     $("#save-button").hidden = archived || pending;
     $("#archive-button").hidden = archived || pending;
+    $(".share-section").hidden = !state.isOwner || pending || archived;
     $(".profile-section").hidden = pending;
     $(".import-section").hidden = pending;
     $(".evidence-section").hidden = pending;
@@ -827,6 +867,9 @@ export const ADMIN_JS = String.raw`(() => {
         state.evidence = [];
         state.importJobs = [];
       } else {
+        $("#share-created-result").hidden = true;
+        $("#share-created-url").value = "";
+        if (state.isOwner && !result.person.archivedAt) loadShareLinks(true);
         loadEvidence(true);
         loadImports(true);
       }
@@ -1058,6 +1101,135 @@ export const ADMIN_JS = String.raw`(() => {
     webp: "image/webp", wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg",
     pdf: "application/pdf", zip: "application/zip", bin: "application/octet-stream",
   };
+
+  function renderShareLinks() {
+    const container = $("#share-link-list");
+    container.replaceChildren();
+    container.setAttribute("aria-busy", state.shareLoading ? "true" : "false");
+    $("#share-link-count").textContent = state.shareLinks.length + " 条";
+    if (state.shareLoading && !state.shareLinks.length) {
+      container.append(element("p", "import-empty", "正在读取分享链接…"));
+      return;
+    }
+    if (!state.shareLinks.length) {
+      container.append(element("p", "import-empty", "还没有分享链接。"));
+      return;
+    }
+    state.shareLinks.forEach((link) => {
+      const card = element("article", "share-link-card");
+      const head = element("div", "share-link-head");
+      head.append(element("strong", "", link.surveyMode === "quick" ? "速写版 · 52 题" : "深描版 · 204 题"));
+      const expired = !!link.expiresAt && Date.parse(link.expiresAt) <= Date.now();
+      const full = Number(link.submissionCount || 0) >= Number(link.maxSubmissions || 1);
+      const status = link.revokedAt ? "已撤销" : (expired ? "已过期" : (full ? "已达次数上限" : "已创建"));
+      const cls = link.revokedAt ? "revoked" : (expired ? "expired" : (full ? "full" : ""));
+      head.append(element("span", "share-link-status" + (cls ? " " + cls : ""), status));
+      card.append(head);
+      const expiry = link.expiresAt ? "有效至 " + formatDate(link.expiresAt) : "永不过期";
+      card.append(element("div", "share-link-meta",
+        "创建于 " + formatDate(link.createdAt) + " · " + expiry +
+        " · 提交 " + Number(link.submissionCount || 0) + "/" + Number(link.maxSubmissions || 1) + " 次"));
+      if (link.revokedAt) {
+        card.append(element("div", "share-link-meta", "撤销于 " + formatDate(link.revokedAt)));
+      } else {
+        const actions = element("div", "share-actions");
+        const revoke = element("button", "row-button", "撤销链接");
+        revoke.type = "button";
+        revoke.addEventListener("click", () => revokeShareLink(link));
+        actions.append(revoke);
+        card.append(actions);
+      }
+      container.append(card);
+    });
+  }
+
+  async function loadShareLinks(showLoading) {
+    if (!state.activePerson) return;
+    const requestId = ++state.shareRequestId;
+    const personId = state.activePerson.id;
+    state.shareLoading = !!showLoading;
+    if (showLoading) renderShareLinks();
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/shares");
+      if (requestId !== state.shareRequestId || state.activePerson?.id !== personId) return;
+      state.shareLinks = result.shareLinks || [];
+      state.shareLoading = false;
+      renderShareLinks();
+    } catch (error) {
+      if (requestId !== state.shareRequestId || state.activePerson?.id !== personId) return;
+      state.shareLoading = false;
+      renderShareLinks();
+      toast(error.message, true);
+    }
+  }
+
+  async function createShareLink() {
+    if (!state.activePerson || state.activePerson.erasureStatus === "pending" || state.shareCreating) return;
+    const maxSubmissions = Number($("#share-max-submissions").value);
+    if (!Number.isInteger(maxSubmissions) || maxSubmissions < 1 || maxSubmissions > 100) {
+      toast("最多提交次数必须是 1–100 的整数。", true);
+      return;
+    }
+    const expiryValue = $("#share-expiry-days").value;
+    const payload = {
+      surveyMode: $("#share-survey-mode").value,
+      expiresInDays: expiryValue === "never" ? null : Number(expiryValue),
+      maxSubmissions,
+    };
+    const button = $("#share-create-button");
+    const personId = state.activePerson.id;
+    state.shareCreating = true;
+    button.disabled = true;
+    button.textContent = "正在创建…";
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/shares", {
+        method: "POST", body: payload,
+      });
+      $("#share-created-url").value = new URL(result.path, window.location.origin).href;
+      $("#share-created-result").hidden = false;
+      await loadShareLinks(false);
+      toast("分享链接已创建。公开问卷入口接通前，请先不要发给参与者。");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.shareCreating = false;
+      button.disabled = false;
+      button.textContent = "创建分享链接";
+    }
+  }
+
+  async function revokeShareLink(link) {
+    if (!state.activePerson || state.activePerson.erasureStatus === "pending" || !link?.id) return;
+    if (!window.confirm("确定撤销这条分享链接吗？撤销后持有该链接的人将不能再使用它。")) return;
+    const personId = state.activePerson.id;
+    try {
+      await api("/api/admin/people/" + encodeURIComponent(personId) +
+        "/shares/" + encodeURIComponent(link.id) + "/revoke", { method: "POST" });
+      toast("分享链接已撤销。");
+      await loadShareLinks(true);
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  async function copyCreatedShareLink() {
+    const input = $("#share-created-url");
+    if (!input.value) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(input.value);
+      else {
+        input.focus();
+        input.select();
+        if (!document.execCommand("copy")) throw new Error("clipboard_unavailable");
+      }
+      toast("已复制链接。请等公开问卷入口接通后再发送给参与者。");
+    } catch {
+      input.focus();
+      input.select();
+      toast("自动复制不可用，链接已选中，请手动复制。", true);
+    }
+  }
+
   const IMPORT_JOB_LABELS = {
     queued: "等待处理", running: "处理中", succeeded: "已完成",
     failed: "处理失败", cancelled: "已取消",
@@ -1557,6 +1729,8 @@ export const ADMIN_JS = String.raw`(() => {
   $("#archive-button").addEventListener("click", archivePerson);
   $("#erase-button").addEventListener("click", erasePerson);
   $("#erase-check-button").addEventListener("click", refreshErasureStatus);
+  $("#share-create-button").addEventListener("click", createShareLink);
+  $("#share-copy-button").addEventListener("click", copyCreatedShareLink);
   $("#import-source-kind").addEventListener("change", applyImportAccept);
   $("#import-file-input").addEventListener("change", renderSelectedImportFiles);
   $("#import-upload-button").addEventListener("click", uploadSelectedFiles);
@@ -1586,6 +1760,7 @@ export const ADMIN_JS = String.raw`(() => {
     state.evidenceRequestId += 1;
     state.evidenceDetailRequestId += 1;
     state.importRequestId += 1;
+    state.shareRequestId += 1;
     state.activePerson = null;
   });
   evidenceDetailDialog.addEventListener("close", () => {

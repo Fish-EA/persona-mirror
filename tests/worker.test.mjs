@@ -19,6 +19,7 @@ function makeDb() {
     importFileEvents: [],
     storageObjects: [],
     shareLinks: [],
+    surveySubmissions: [],
     writes: 0,
     rateCount: 0,
     diagnosticIncrements: [],
@@ -102,6 +103,10 @@ function makeDb() {
               status: job.status, attempts: job.attempts, maxAttempts: job.max_attempts,
               leaseExpiresAt: job.lease_expires_at, createdAt: job.created_at, startedAt: job.started_at,
             } : null;
+          }
+          if (sql.includes("FROM share_links WHERE id = ? AND person_id = ?")) {
+            const row = state.shareLinks.find((item) => item.id === params[0] && item.person_id === params[1]);
+            return row ? { id: row.id, revokedAt: row.revoked_at || null } : null;
           }
           if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
           if (sql.includes("SELECT id, erasure_status AS erasureStatus FROM people WHERE id = ?")) {
@@ -221,6 +226,14 @@ function makeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM share_links sl") && sql.includes("WHERE sl.person_id = ?")) {
+            return { results: state.shareLinks.filter((item) => item.person_id === params[0])
+              .sort((a, b) => b.created_at.localeCompare(a.created_at)).map((item) => ({
+                id: item.id, surveyMode: item.survey_mode, expiresAt: item.expires_at || null,
+                maxSubmissions: item.max_submissions, createdAt: item.created_at, revokedAt: item.revoked_at || null,
+                submissionCount: state.surveySubmissions.filter((submission) => submission.share_link_id === item.id).length,
+              })) };
+          }
           if (sql.includes("FROM ingestion_file_manifest") && sql.includes("deletion_status = 'pending'")) {
             return {
               results: state.importFiles.filter((item) =>
@@ -432,6 +445,11 @@ function makeDb() {
             return { success: true, meta: { changes: matching.length } };
           }
           if (sql.startsWith("UPDATE share_links SET revoked_at")) {
+            if (sql.includes("WHERE id = ? AND person_id = ?")) {
+              const row = state.shareLinks.find((item) => item.id === params[1] && item.person_id === params[2] && !item.revoked_at);
+              if (row) row.revoked_at = params[0];
+              return { success: true, meta: { changes: row ? 1 : 0 } };
+            }
             const matching = state.shareLinks.filter((item) => item.person_id === params[1] && !item.revoked_at);
             for (const row of matching) row.revoked_at = params[0];
             return { success: true, meta: { changes: matching.length } };
@@ -594,6 +612,10 @@ function makeDb() {
               id: params[0], job_id: params[1], event_type: "upload_completed",
               details_json: params[2], created_by: params[3], created_at: params[4],
             });
+          } else if (sql.startsWith("INSERT INTO share_links")) {
+            state.shareLinks.push({ id: params[0], person_id: params[1], token_hash: params[2], permission: "survey_only",
+              survey_mode: params[3], expires_at: params[4], max_submissions: params[5], created_by: params[6],
+              created_at: params[7], revoked_at: null });
           } else if (sql.startsWith("INSERT INTO ingestion_jobs")) {
             state.importJobs.push({
               id: params[0], person_id: params[1], job_type: "import",
@@ -737,6 +759,8 @@ function makeDb() {
               actor_id: params[1],
               action: parameterizedAction ? params[2] : (actionMatch?.[1] || selectActionMatch?.[1]),
               target_id: parameterizedAction ? params[3] : params[2],
+              details_json: parameterizedAction ? params[4] : params[3],
+              created_at: parameterizedAction ? params[5] : params[4],
             });
           }
           return { success: true, meta: { changes: 1 } };
@@ -1873,6 +1897,92 @@ test("person erasure freeze rejects cross-origin and unknown-person requests", a
   assert.equal(DB.state.people[0].erasure_status, "active");
 });
 
+
+test("Owner can create, list, and revoke person-specific survey share links without storing raw tokens", async () => {
+  const DB = makeDb();
+  const env = envFor(DB);
+  DB.state.people.push({ id: "person-share", display_name: "分享测试人物", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active" });
+  let response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-share/shares", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+    body: JSON.stringify({ surveyMode: "quick", expiresInDays: 30, maxSubmissions: 3 }),
+  }), env, ownerContext);
+  assert.equal(response.status, 201);
+  const created = await response.json();
+  assert.equal(created.shareLink.surveyMode, "quick");
+  assert.equal(created.shareLink.maxSubmissions, 3);
+  assert.ok(created.shareLink.expiresAt);
+  assert.match(created.path, /^\/s\/[0-9a-f]{64}$/);
+  const token = created.path.split("/").at(-1);
+  const expectedHash = createHash("sha256").update(token).digest("hex");
+  assert.equal(DB.state.shareLinks[0].token_hash, expectedHash);
+  assert.equal(DB.state.shareLinks[0].permission, "survey_only");
+  assert.ok(!JSON.stringify(DB.state.audits).includes(token));
+  assert.ok(!JSON.stringify(DB.state.audits).includes(expectedHash));
+
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-share/shares"), env, ownerContext);
+  assert.equal(response.status, 200);
+  const list = await response.json();
+  assert.equal(list.shareLinks[0].surveyMode, "quick");
+  assert.equal(list.shareLinks[0].submissionCount, 0);
+  assert.ok(!JSON.stringify(list).includes(token));
+  assert.ok(!JSON.stringify(list).includes(expectedHash));
+
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-share/shares/" +
+    created.shareLink.id + "/revoke", { method: "POST", headers: { Origin: "https://dev.example.test" } }), env, ownerContext);
+  assert.equal(response.status, 200);
+  assert.ok(DB.state.shareLinks[0].revoked_at);
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-share/shares/" +
+    created.shareLink.id + "/revoke", { method: "POST", headers: { Origin: "https://dev.example.test" } }), env, ownerContext);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "share_link_already_revoked");
+});
+
+test("share-link creation validates same-origin, survey mode, expiry, and submission limits", async () => {
+  const DB = makeDb(), env = envFor(DB);
+  DB.state.people.push({ id: "person-share-validation", display_name: "验证档案", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active" });
+  const endpoint = "https://dev.example.test/api/admin/people/person-share-validation/shares";
+  let response = await worker.fetch(new Request(endpoint, { method: "POST", headers: {
+    "Content-Type": "application/json", Origin: "https://attacker.example",
+  }, body: JSON.stringify({ surveyMode: "deep" }) }), env, ownerContext);
+  assert.equal(response.status, 403);
+  for (const body of [
+    { surveyMode: "short" }, { surveyMode: "quick", expiresInDays: 0 },
+    { surveyMode: "deep", expiresInDays: 366 }, { surveyMode: "deep", maxSubmissions: 0 },
+    { surveyMode: "deep", maxSubmissions: 101 }, { surveyMode: "deep", unexpected: true },
+  ]) {
+    response = await worker.fetch(new Request(endpoint, { method: "POST", headers: {
+      "Content-Type": "application/json", Origin: "https://dev.example.test",
+    }, body: JSON.stringify(body) }), env, ownerContext);
+    assert.equal(response.status, 400);
+  }
+  assert.equal(DB.state.shareLinks.length, 0);
+});
+
+test("share-link management is Owner-only and erasure-pending people cannot receive new links", async () => {
+  const DB = makeDb();
+  DB.state.admins.push({ id: "admin-share", email: "admin@example.com", role: "admin",
+    auth_provider: "cloudflare_access", is_active: 1 });
+  const env = { ...envFor(DB), ADMIN_EMAIL_ALLOWLIST: "owner@example.com,admin@example.com" };
+  const adminContext = { access: { getIdentity: async () => ({ email: "admin@example.com" }) } };
+  DB.state.people.push({ id: "person-share-admin", display_name: "管理员档案", notes: "",
+    created_at: "2026-12-27T00:00:00.000Z", updated_at: "2026-12-27T00:00:00.000Z",
+    archived_at: null, erasure_status: "active" });
+  let response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-share-admin/shares"), env, adminContext);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "owner_required");
+  DB.state.people[0].erasure_status = "pending";
+  response = await worker.fetch(new Request("https://dev.example.test/api/admin/people/person-share-admin/shares", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://dev.example.test" },
+    body: JSON.stringify({ surveyMode: "quick" }),
+  }), env, ownerContext);
+  assert.equal(response.status, 404);
+  assert.equal(DB.state.shareLinks.length, 0);
+});
+
 test("public AI, sharing, and storage APIs stay unavailable", async () => {
   const paths = ["/api/chat", "/api/share", "/api/storage/upload", "/api/storage/download"];
   for (const pathname of paths) {
@@ -1915,6 +2025,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   const html = await response.text();
   assert.match(html, /<title>采集室/);
+  assert.match(html, /公开问卷分享/);
+  assert.match(html, /share-survey-mode/);
   assert.match(html, /src="\/admin\/app\.js"/);
   assert.match(html, /href="\/admin\/styles\.css"/);
   assert.doesNotMatch(html, /https?:\/\//);

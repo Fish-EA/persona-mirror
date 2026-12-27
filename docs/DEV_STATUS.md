@@ -335,3 +335,17 @@
 - 综合生成尚未实现：public/engine.js 当前主要从答卷构建 survey 输入；后续应将已提取聊天证据与结构化问卷答案共同送入同一个最终 Skill 生成上下文。
 - 首版可以使用一个服务端默认模型；不要先建设复杂岗位路由，也不能因此移除聊天上传或仅保留问卷分析。
 - 本条为产品/路线图确认，不是功能已完成、已部署或真实环境已验收的证明。原声音采样模块继续冻结，不作修改。
+
+
+## 原版项目副本核验（2026-12-27）
+
+- 用户 Fork 的 main 保持原版基准提交 b480f41f8689e9c34bf22fdd24abb268e967c908，开发分支从该提交延伸，未覆盖该原版分支。
+- public/questions.js、public/engine.js、public/app.js、public/styles.css、public/voice-studio.js、public/zip.js、public/index.html 与 README.md 在 main 和 feature/cloud-foundation 的 Git blob SHA 全部一致。
+- 将 main 作为原版完整备份保留；本项目继续只在 feature/cloud-foundation 上开发。没有另复制相同源码，也没有修改 main。
+
+## Owner 分享链接管理第一步（代码分支）
+
+- 已加入 Owner-only 分享链接创建/列表/撤销 API 与人物详情面板；支持 quick/deep、有效期与最大提交次数。
+- Token 为 256-bit 随机值，D1 只存 SHA-256 hash，原始 token 只创建时返回一次，审计和列表不含 token/hash。
+- 新增 migration 0007 增加 share_links.survey_mode；未在真实 D1 apply，Worker 未部署。
+- /s/:token 公共访问页和公开答卷提交 API 尚未接入，因此当前生成的链接不可发给参与者。

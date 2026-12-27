@@ -414,3 +414,21 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 原声音采样相关文件与功能保持不变，除非用户另行授权。
 - 当前代码事实：public/questions.js 是原题库；public/engine.js 的生成提示词目前主要围绕 survey 答卷构建；后台上传 UI 在 src/admin/assets.mjs，导入和文本提取在 src/worker.mjs、src/ingestion/extract.mjs 与 src/ingestion/processor.mjs。因此后续需要补的是两类来源汇入最终 Skill 的生成路径，而不是重建上传或问卷。
 - 这项要求仅更新产品范围，不代表公开分享、公开答题、统一 Skill 生成已实现或部署。继续只在 Fish-EA/persona-mirror 的 feature/cloud-foundation 分支开发；不改 main、不推上游、不创建 PR、不部署、不 apply migration、不开放公网。
+
+
+## 16. 原版项目备份位置核验（2026-12-27）
+
+用户希望保留未改动版本作为未来可恢复副本。已只读核对：
+
+- 用户 Fork 的 main 当前仍指向原始基准提交 b480f41f8689e9c34bf22fdd24abb268e967c908；feature/cloud-foundation 是该提交的后代（main 为 merge-base，开发分支领先 335 个提交）。
+- 原版关键文件在 main 与开发分支的 Git blob SHA 完全一致：public/questions.js、public/engine.js、public/app.js、public/styles.css、public/voice-studio.js、public/zip.js、public/index.html、README.md。
+- 因此 main 已经是完整的未更改版本副本；继续保持只读，不在其中开发。无需在工作树内再复制一套相同文件。
+- 用户当前工作继续在 feature/cloud-foundation。如后续需要恢复原版，可从 main 的基准提交取回原文件；本记录不代表已创建额外 release/tag。
+
+## 17. Owner 分享链接管理第一步（开发分支代码）
+
+- 已实现 Owner-only 分享链接创建、列表和撤销 API，以及人物详情管理面板；创建时校验同源请求、问卷模式、有效期与最大提交次数。
+- Token 使用 32 字节密码学安全随机值，D1 只保存 SHA-256 hash；原始 token 仅随创建响应一次返回。列表与审计均不包含 raw token 或 hash。
+- 新增 migration 0007：share_links.survey_mode（quick / deep，既有记录默认 deep），仅在 Git 分支新增，未在真实 D1 apply。
+- 人物详情支持选择问卷版本、有效期、次数上限、查看状态和撤销。页面明确提醒公开访问入口未完成前不要发送链接。
+- 公开 /s/:token 页面、公开答卷 API、Owner 查看答卷、统一 Skill 生成均未实现。
