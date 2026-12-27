@@ -404,3 +404,13 @@
 - 当前尚未部署该分支代码，尚未执行真实 AI OK 探针；也未启用 workers.dev/Preview、绑定域名、添加路由、改 DNS 或运行真实 Tigris 对象操作。
 
 下一步先确定临时开发入口的 Access 路径策略：管理页面和 `/api/admin/*` 必须 Owner-only；公开参与者流量只允许精确开放 `/s/*`、`/api/share/*` 与 `/share/*`，不得对整个 Worker 设置匿名 bypass。策略验收通过后，才发布分支代码并运行不含人物资料的 AI OK 探针。正式域名仍保持最后一步。
+
+
+### 临时 Owner-only 开发入口已启用（2026-12-27）
+
+- 经用户明确同意，已启用 Worker `persona-mirror-dev-api` 的 `workers.dev` 子域：`https://persona-mirror-dev-api.1787931679.workers.dev`。
+- Worker API 回读：`workers.dev.enabled=true`、`previews_enabled=false`。
+- 再次读取现有 Access 应用：目标仍为该 Worker（Worker ID `73819e13c4784cc3a4c805835514c7da`），策略仍为 Owner-only allow，限定 Owner 邮箱；未新增 bypass、未更改策略。
+- 此变更仅打开 Worker 的临时主机名，不代表分支新代码已部署。当前 100% 流量仍在 Dashboard 创建的 Version 22（`47368013-9569-4391-bce7-a597cc6f8288`）。
+- 外部无登录 HTTP 探测未能由本次工具完成，不能宣称已实测登录跳转/拒绝结果。下一步应由 Owner 浏览器访问入口，完成 Access 登录和未认证拒绝验证；再评估是否部署已通过 CI 的开发分支代码。
+- Preview、正式域名、DNS、Worker Routes 均未打开或修改。

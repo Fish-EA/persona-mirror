@@ -557,3 +557,19 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 5. 公开分享问卷属于首版核心流程，不能删除或延后；正式域名 `fishe.qzz.io` 和 DNS 保持最后单独审批。
 
 本轮没有部署新 Worker，没有启用 workers.dev / Preview，没有修改 DNS、Worker Route、Custom Domain、D1 或 Tigris，也没有读取任何 Secret 值。
+
+
+## 最新执行交接补充：临时 Owner-only workers.dev 已启用（2026-12-27）
+
+- 用户已明确授权启用临时 workers.dev 入口。Cloudflare API 更新成功，回读为 `enabled=true`、`previews_enabled=false`。
+- 入口：`https://persona-mirror-dev-api.1787931679.workers.dev`。
+- 现有 Access 应用 `Persona Mirror - Development Worker` 仍以 Worker 级目标保护 Worker，Owner-only allow policy 仍只匹配 Owner 邮箱；未添加公开 bypass、未更改策略。
+- 当前 Worker 仍在运行 Dashboard 添加 `SOULPRINT_API_KEY` 后生成的 Version 22（`47368013-9569-4391-bce7-a597cc6f8288`），尚未部署 feature branch 的新代码。
+- 本次无法通过外部探测工具完成匿名 HTTP 登录/拒绝测试；配置 API 读回不等于浏览器 E2E 通过。需 Owner 浏览器实测 Access 登录，以及无登录会话拒绝结果。
+- 未启用 Preview URLs，未修改 Worker Routes、Custom Domain、正式域名 `fishe.qzz.io` 或 DNS；没有进行部署、AI 调用或 Tigris 真实对象操作。
+
+### 下一轮从这里继续
+1. 打开上方 workers.dev 入口，验证 Access 登录可用。
+2. 用无登录会话验证 Access 拒绝访问；任何结果都不要泄露 API Key / Cookie / JWT。
+3. 在路径级公开例外策略设计完成前，不能将整个 Worker 公开；管理页面和 `/api/admin/*` 必须 Owner-only，参与者只允许精确访问问卷页面、静态资源和提交 API。
+4. 浏览器身份验证完成后，再单独进行开发分支部署审批和无人物数据 AI `OK` 探针。

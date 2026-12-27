@@ -446,3 +446,18 @@
 2. Access 规则验证后，使用项目的 Cloudflare CLI `cf` 按 feature branch 的预构建产物部署；不要改用 `wrangler deploy`。部署后先验证健康状态和 Access 拒绝/放行边界，再调用 `POST /api/admin/ai/test` 做纯 `OK` 连接探针。
 3. 之后按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 完成只读 Bucket 预检；只有所有状态明确且测试前缀为空时，才进行合成对象验收。
 4. 朋友答题的正式入口、正式域名 `fishe.qzz.io`、DNS、Custom Domain 和任何公开流量发布仍需单独完成 Access / E2E 验收与授权。
+
+
+## 临时开发入口已启用（2026-12-27）
+
+- 经用户明确授权，已启用 `persona-mirror-dev-api` 的 workers.dev：`https://persona-mirror-dev-api.1787931679.workers.dev`。
+- API 读回确认该 Worker 的 workers.dev enabled=true、previews_enabled=false。
+- Access 应用仍绑定整个 Worker，策略仍为 Owner-only allow，限定 Owner 邮箱；没有新增 bypass 或放宽访问策略。
+- 此动作未部署 feature branch 代码；当前 100% 流量仍指向 Dashboard 产生的 Version 22 `47368013-9569-4391-bce7-a597cc6f8288`。
+- 本次工具无法完成外部匿名 HTTP 探测，登录跳转/拒绝结果仍待 Owner 浏览器实测。Preview URLs、正式域名、DNS、Routes 没有变更。
+
+### 下一步
+1. Owner 用浏览器访问上述临时 URL，验证 Access 登录及 Owner 身份通过。
+2. 用无登录会话验证请求被 Access 拦截；不要把密钥或 Access token 发到对话。
+3. 验证完成后，再决定是否将 feature branch 当前代码部署到开发 Worker。
+4. 后续仍需先确保公开分享路径与后台 Owner-only 路径正确分流，再对参与者开放使用。
