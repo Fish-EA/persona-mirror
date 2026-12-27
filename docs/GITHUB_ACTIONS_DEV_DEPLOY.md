@@ -33,7 +33,7 @@
 ## 自动部署规则
 
 - 只针对 `feature/cloud-foundation` 分支。
-- 只有部署相关源码或配置变更、且 163 项测试 / HTML build / Worker build / Cloudflare dry-run 全部成功后才部署。
+- 仅 push 到专用开发分支 `feature/cloud-foundation` 才会尝试部署，且必须先通过 163 项测试 / HTML build / Worker build / Cloudflare dry-run。为避免漏掉代码变更，文档-only push 也会重新部署同一开发分支版本；`main`、PR 和其他分支不部署。
 - 仅最后一个部署步骤读取 `CLOUDFLARE_API_TOKEN`。
 - 通过 Cloudflare `keep_bindings: ["secret_text"]` 保留现有 9 个 Worker Secret；脚本只核对名称与类型，从不读取值。
 - D1 binding 使用已存在的 UUID；Cron 保持五分钟；workers.dev 保持开启；Preview URLs 保持关闭。
