@@ -117,6 +117,21 @@ export async function processPendingPersonErasure(env, now = new Date().toISOStr
       return { processed: true, complete: false, waitingForActiveOperations: true };
     }
 
+    // The current storage-key invariant is people/{personId}/... . Reconcile
+    // both D1 references before scanning so a legacy/unexpected key cannot be
+    // silently orphaned when its metadata is later removed.
+    const objectKeys = await env.DB.prepare([
+      "SELECT object_key AS objectKey FROM storage_objects WHERE person_id = ?",
+      "UNION",
+      "SELECT object_key AS objectKey FROM ingestion_file_manifest WHERE person_id = ?",
+    ].join(" ")).bind(pending.id, pending.id).all();
+    const expectedPrefix = "people/" + pending.id + "/";
+    if ((objectKeys?.results || []).some((row) =>
+      typeof row.objectKey !== "string" || !row.objectKey.startsWith(expectedPrefix)
+    )) {
+      return { processed: true, complete: false, errorCode: "storage_object_key_outside_person_prefix_requires_review" };
+    }
+
     const storage = await eraseObjects({
       env, personId: pending.id, now: new Date(now), maxDeletes: 25,
     });
