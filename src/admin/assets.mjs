@@ -172,6 +172,25 @@ export const ADMIN_HTML = String.raw`<!doctype html>
         <div id="evidence-list" class="evidence-list" aria-live="polite" aria-busy="false"></div>
         <button class="button light evidence-load-more" id="evidence-load-more" type="button" hidden>加载更多证据</button>
       </section>
+      <section class="generation-section">
+        <div class="section-title">
+          <div><h3>生成统一 Skill</h3><p class="section-hint">使用最近一次问卷与已核验 / 已校正的聊天证据，合并生成一份最终人格 Skill。</p></div>
+          <span id="generation-model-label">正在读取模型配置…</span>
+        </div>
+        <div class="generation-panel">
+          <div class="generation-fields">
+            <label class="field"><span>聊天记录中的本人发言人</span><select id="generation-speaker"><option value="">请先读取可用发言人…</option></select></label>
+            <label class="field"><span>生成风格</span><select id="generation-portrait"><option value="faithful">写实复刻</option><option value="soft">柔光滤镜</option><option value="drama">戏剧放大</option></select></label>
+          </div>
+          <p id="generation-status" class="generation-status" role="status" aria-live="polite">正在读取问卷、聊天证据与服务配置…</p>
+          <div class="generation-actions">
+            <button class="button primary" id="generate-skill-button" type="button" disabled>生成最终 Skill</button>
+            <button class="button light" id="generation-refresh-button" type="button">刷新状态</button>
+          </div>
+          <p class="share-help">只有本人发言人标签匹配的聊天文本会作为口吻样本；未核验、已排除的证据不会发送给模型。生成时，所选问卷和聊天证据会发送至后台配置的 AI 服务商。</p>
+        </div>
+        <div id="skill-result" class="skill-result" hidden></div>
+      </section>
       <section class="erase-section" id="erase-section" hidden>
         <div class="section-title">
           <div><h3>彻底清除人物资料</h3><p class="section-hint">这会不可逆地清除该人物的活动资料、原始文件及对象版本、证据、人格修订、问卷、分享和相关审计记录。备份、平台日志及第三方副本仍受各自保留规则约束。</p></div>
@@ -376,6 +395,33 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 .submission-answer-row strong { color: #667060; font-size: 10px; font-weight: 650; }
 .submission-answer-row p { margin: 0; color: #444b42; font-size: 10px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .submission-empty-answer { color: #a2a79d !important; }
+.generation-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
+.generation-panel { border: 1px solid #eeeee8; border-radius: 8px; padding: 12px; background: #fcfcfa; }
+.generation-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; }
+.generation-fields .field { min-width: 0; margin: 0; }
+.generation-fields select { width: 100%; min-height: 36px; border: 1px solid #e7e8e1; border-radius: 6px; background: white; color: #687166; padding: 6px 9px; font-size: 10px; }
+.generation-status { margin: 10px 0; border-radius: 7px; background: #f5f6f2; color: #687166; padding: 10px 11px; font-size: 10px; line-height: 1.7; white-space: pre-wrap; }
+.generation-status.error { color: #9c5149; background: #f8eeec; }
+.generation-status.success { color: #42634a; background: #eff4ee; }
+.generation-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.generation-actions .button:disabled { cursor: not-allowed; opacity: .48; }
+.skill-result { display: grid; gap: 10px; margin-top: 10px; border: 1px solid #e5e9e1; border-radius: 8px; background: white; padding: 12px; }
+.skill-result-head { display: grid; gap: 4px; }
+.skill-result-head strong { color: #445346; font-size: 13px; }
+.skill-result-head p { margin: 0; color: #788174; font-size: 10px; line-height: 1.6; }
+.skill-keywords { display: flex; flex-wrap: wrap; gap: 5px; }
+.skill-keyword { border-radius: 999px; background: #f0f2ed; color: #627263; padding: 3px 7px; font-size: 9px; }
+.skill-output-group { display: grid; gap: 5px; }
+.skill-output-group label { color: #667060; font-size: 10px; font-weight: 650; }
+.skill-output { width: 100%; min-height: 120px; max-height: 260px; resize: vertical; border: 1px solid #e7e8e1; border-radius: 6px; background: #fcfcfa; color: #444b42; padding: 9px; font: 10px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.skill-output.compact { min-height: 76px; }
+.skill-samples { display: grid; gap: 5px; }
+.skill-sample { margin: 0; padding: 7px 9px; border-left: 2px solid #a8b4a4; background: #f7f8f5; color: #586354; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
+.skill-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+@media (max-width: 640px) {
+  .generation-fields { grid-template-columns: 1fr; }
+  .generation-actions .button { flex: 1; }
+}
 .profile-section { margin: 21px 0 13px; padding-top: 17px; border-top: 1px solid #efeee9; }
 .section-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .section-title h3 { font-size: 12px; margin: 0; font-weight: 650; }
@@ -544,7 +590,7 @@ h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(29px,4vw,38px); 
 export const ADMIN_JS = String.raw`(() => {
   "use strict";
 
-  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0, submissions: [], submissionQuestionLabels: {}, submissionLoading: false, submissionRequestId: 0 };
+  const state = { people: [], activePerson: null, isOwner: false, erasureSubmitting: false, diagnosticsLoading: false, query: "", includeArchived: false, loading: false, listRequestId: 0, timer: null, evidence: [], evidenceCursor: null, evidenceQuery: "", evidenceState: "", evidenceTotal: 0, evidenceLoading: false, evidenceRequestId: 0, evidenceTimer: null, evidenceDetailRequestId: 0, activeEvidenceDetail: null, evidenceEditSubmitting: false, importJobs: [], importManifestFiles: [], importLoading: false, importRequestId: 0, importUploading: false, shareLinks: [], shareLoading: false, shareCreating: false, shareRequestId: 0, submissions: [], submissionQuestionLabels: {}, submissionLoading: false, submissionRequestId: 0, generationStatus: null, generationLoading: false, generationBusy: false, generationRequestId: 0 };
   const $ = (selector) => document.querySelector(selector);
   const list = $("#people-list");
   const empty = $("#empty-state");
@@ -578,6 +624,19 @@ export const ADMIN_JS = String.raw`(() => {
       share_link_already_revoked: "该分享链接已经撤销。",
       share_link_changed_concurrently: "链接状态刚刚发生变化，请刷新后重试。",
       survey_submissions_unavailable: "暂时无法读取答卷，请刷新后重试。",
+      ai_not_configured: "后台 AI 服务尚未配置，请先设置 Worker Secret：SOULPRINT_API_KEY。",
+      survey_submission_required: "该人物还没有公开问卷答卷。",
+      survey_answers_insufficient: "问卷完成度不足，无法生成可靠的人格 Skill。",
+      target_speaker_required: "请选择聊天记录中代表本人的发言人。",
+      target_speaker_not_found: "所选发言人没有可用的已核验聊天证据，请刷新后检查。",
+      verified_chat_evidence_required: "没有找到该发言人的已核验 / 已校正聊天证据。",
+      ai_provider_timeout: "AI 服务响应超时，请稍后重试。",
+      ai_provider_unreachable: "暂时无法连接后台 AI 服务。",
+      ai_provider_request_failed: "后台 AI 服务拒绝了本次生成请求，请检查服务商配置。",
+      ai_provider_empty_response: "后台 AI 服务没有返回可用内容。",
+      ai_output_incomplete: "AI 返回的人格内容不完整，没有保存。",
+      person_not_available_for_generation: "人物已归档或被冻结，当前不能生成 Skill。",
+      persona_generation_unavailable: "生成没有完成，尚未保存新的 Skill 修订。请刷新后重试。",
       write_rate_limit_exceeded: "操作过于频繁，请稍后再试。",
       cross_origin_request_blocked: "请求来源校验失败，请刷新页面后重试。",
       person_is_already_archived: "该档案已经归档。",
@@ -844,6 +903,7 @@ export const ADMIN_JS = String.raw`(() => {
     $(".profile-section").hidden = pending;
     $(".import-section").hidden = pending;
     $(".evidence-section").hidden = pending;
+    $(".generation-section").hidden = !state.isOwner || pending;
   }
 
   async function openPerson(id) {
@@ -852,6 +912,11 @@ export const ADMIN_JS = String.raw`(() => {
     state.submissions = [];
     state.submissionQuestionLabels = {};
     state.submissionLoading = false;
+    state.generationRequestId += 1;
+    state.generationStatus = null;
+    state.generationLoading = false;
+    state.generationBusy = false;
+    renderGenerationPanel();
     try {
       const result = await api("/api/admin/people/" + encodeURIComponent(id));
       state.activePerson = result.person;
@@ -896,7 +961,10 @@ export const ADMIN_JS = String.raw`(() => {
         $("#share-created-result").hidden = true;
         $("#share-created-url").value = "";
         if (state.isOwner && !result.person.archivedAt) loadShareLinks(true);
-        if (state.isOwner) loadSubmissions(true);
+        if (state.isOwner) {
+          loadSubmissions(true);
+          loadGeneration(true);
+        }
         loadEvidence(true);
         loadImports(true);
       }
@@ -1326,6 +1394,204 @@ export const ADMIN_JS = String.raw`(() => {
       renderSubmissions();
       toast(error.message, true);
     }
+  }
+
+
+  function renderSkillResult(skill) {
+    const container = $("#skill-result");
+    container.replaceChildren();
+    if (!skill?.result) { container.hidden = true; return; }
+    container.hidden = false;
+    const result = skill.result;
+    const head = element("div", "skill-result-head");
+    head.append(element("strong", "", (result.name || skill.title || "未命名 Skill") +
+      (skill.revisionNumber ? " · 第 " + skill.revisionNumber + " 版" : "")));
+    if (result.tagline) head.append(element("p", "", result.tagline));
+    if (skill.updatedAt) head.append(element("p", "", "最近生成：" + formatDate(skill.updatedAt)));
+    container.append(head);
+    if (Array.isArray(result.keywords) && result.keywords.length) {
+      const tags = element("div", "skill-keywords");
+      result.keywords.forEach((keyword) => tags.append(element("span", "skill-keyword", keyword)));
+      container.append(tags);
+    }
+    const fullGroup = element("div", "skill-output-group");
+    fullGroup.append(element("label", "", "完整人格提示词"));
+    const full = element("textarea", "skill-output");
+    full.readOnly = true;
+    full.value = result.system_prompt || "";
+    fullGroup.append(full);
+    container.append(fullGroup);
+    const compactGroup = element("div", "skill-output-group");
+    compactGroup.append(element("label", "", "轻量版提示词"));
+    const compact = element("textarea", "skill-output compact");
+    compact.readOnly = true;
+    compact.value = result.compact_prompt || "";
+    compactGroup.append(compact);
+    container.append(compactGroup);
+    if (Array.isArray(result.voice_samples) && result.voice_samples.length) {
+      const samples = element("div", "skill-samples");
+      samples.append(element("label", "", "语感样例"));
+      result.voice_samples.forEach((sample) => samples.append(element("p", "skill-sample", sample)));
+      container.append(samples);
+    }
+    const actions = element("div", "skill-actions");
+    const copyFull = element("button", "row-button", "复制完整提示词");
+    copyFull.type = "button";
+    copyFull.addEventListener("click", () => copySkillText(result.system_prompt || ""));
+    const copyCompact = element("button", "row-button", "复制轻量版");
+    copyCompact.type = "button";
+    copyCompact.addEventListener("click", () => copySkillText(result.compact_prompt || ""));
+    const download = element("button", "row-button", "导出 Markdown");
+    download.type = "button";
+    download.addEventListener("click", () => downloadSkillMarkdown(result));
+    actions.append(copyFull, copyCompact, download);
+    container.append(actions);
+  }
+
+  function renderGenerationPanel() {
+    const statusNode = $("#generation-status");
+    const modelNode = $("#generation-model-label");
+    const speakerSelect = $("#generation-speaker");
+    const button = $("#generate-skill-button");
+    const data = state.generationStatus;
+    if (!data) {
+      statusNode.textContent = state.generationLoading ? "正在读取问卷、聊天证据与服务配置…" : "尚未读取生成状态。";
+      modelNode.textContent = "模型配置未知";
+      button.disabled = true;
+      renderSkillResult(null);
+      return;
+    }
+    modelNode.textContent = data.ai?.configured
+      ? "服务已配置 · " + (data.ai.provider || "兼容接口") + " / " + (data.ai.model || "")
+      : "AI 服务未配置";
+    const previousSpeaker = speakerSelect.value;
+    speakerSelect.replaceChildren();
+    const speakers = Array.isArray(data.speakerStats) ? data.speakerStats : [];
+    if (!speakers.length) {
+      speakerSelect.append(new Option("没有已核验的发言人", ""));
+      speakerSelect.disabled = true;
+    } else {
+      speakerSelect.disabled = false;
+      speakers.forEach((item) => speakerSelect.append(
+        new Option(item.speaker + " · " + item.evidenceCount + " 条证据", item.speaker)
+      ));
+      const retained = speakers.find((item) => item.speaker === previousSpeaker);
+      const preferred = speakers.find((item) =>
+        item.speaker.toLocaleLowerCase() === String(data.person?.displayName || "").toLocaleLowerCase()
+      );
+      speakerSelect.value = retained?.speaker || preferred?.speaker || speakers[0].speaker;
+    }
+    const messages = [];
+    if (!data.ai?.configured) {
+      messages.push("后台 AI 尚未配置。请在 Worker Secret 中添加 SOULPRINT_API_KEY；默认模型为 DeepSeek deepseek-chat。");
+    } else {
+      messages.push("AI 服务已配置：" + (data.ai.model || "模型未知") + "。");
+    }
+    if (!data.survey) messages.push("还没有参与者提交问卷。");
+    else {
+      const modeLabel = data.survey.surveyMode === "quick" ? "速写版" : "深描版";
+      messages.push("最近问卷：" + modeLabel + "，已答 " + data.survey.answeredCount + " / " +
+        data.survey.questionCount + " 题（" + formatDate(data.survey.submittedAt) + "）。");
+      if (!data.survey.validation?.ok) {
+        messages.push("问卷还未达到生成最低完成度：" + (data.survey.validation?.errors || []).join(" "));
+      }
+    }
+    const speakerCount = speakers.reduce((sum, item) => sum + Number(item.evidenceCount || 0), 0);
+    messages.push("可用聊天证据：" + speakerCount + " 条（仅已核验 / 已校正的聊天文本）。");
+    messages.push("生成时只会选取你指定的本人发言人；其他发言人不会作为本人语言样本。");
+    statusNode.className = "generation-status" +
+      (!data.ai?.configured || !data.survey || !data.survey.validation?.ok || !speakers.length ? " error" : "");
+    statusNode.textContent = messages.join("\n");
+    const ready = data.ai?.configured && data.survey?.validation?.ok && speakers.length > 0 &&
+      !data.person?.archivedAt && data.person?.erasureStatus === "active";
+    button.disabled = !ready || state.generationBusy || state.generationLoading;
+    button.textContent = state.generationBusy ? "正在生成并保存…" : "生成最终 Skill";
+    renderSkillResult(data.currentSkill);
+  }
+
+  async function loadGeneration(showLoading) {
+    if (!state.activePerson || !state.isOwner) return;
+    const requestId = ++state.generationRequestId;
+    const personId = state.activePerson.id;
+    state.generationLoading = !!showLoading;
+    if (showLoading) renderGenerationPanel();
+    try {
+      const result = await api("/api/admin/people/" + encodeURIComponent(personId) + "/generation");
+      if (requestId !== state.generationRequestId || state.activePerson?.id !== personId) return;
+      state.generationStatus = result;
+      state.generationLoading = false;
+      renderGenerationPanel();
+    } catch (error) {
+      if (requestId !== state.generationRequestId || state.activePerson?.id !== personId) return;
+      state.generationLoading = false;
+      $("#generation-status").className = "generation-status error";
+      $("#generation-status").textContent = error.message;
+      $("#generate-skill-button").disabled = true;
+      toast(error.message, true);
+    }
+  }
+
+  async function generateSkill() {
+    if (!state.activePerson || !state.generationStatus || state.generationBusy) return;
+    const personId = state.activePerson.id;
+    const targetSpeaker = $("#generation-speaker").value;
+    const portraitStyle = $("#generation-portrait").value;
+    if (!targetSpeaker) { toast("请先选择聊天记录中的本人发言人。", true); return; }
+    const ai = state.generationStatus.ai || {};
+    const warning = "即将把最近一次公开问卷与发言人「" + targetSpeaker +
+      "」的已核验 / 已校正聊天证据，发送到后台配置的 AI 服务商（" +
+      (ai.model || "默认模型") + "）生成最终 Skill。是否继续？";
+    if (!window.confirm(warning)) return;
+    state.generationBusy = true;
+    renderGenerationPanel();
+    try {
+      await api("/api/admin/people/" + encodeURIComponent(personId) + "/generation", {
+        method: "POST", body: { targetSpeaker, portraitStyle },
+      });
+      toast("最终 Skill 已生成并保存。");
+      await loadGeneration(false);
+    } catch (error) {
+      toast(error.message, true);
+      state.generationBusy = false;
+      renderGenerationPanel();
+    } finally {
+      state.generationBusy = false;
+      renderGenerationPanel();
+    }
+  }
+
+  async function copySkillText(value) {
+    if (!value) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
+      else throw new Error("clipboard_unavailable");
+      toast("已复制提示词。");
+    } catch {
+      toast("自动复制不可用，请在提示词文本框中手动选中并复制。", true);
+    }
+  }
+
+  function downloadSkillMarkdown(result) {
+    const markdown = [
+      "# " + (result.name || "人格 Skill"), "",
+      result.tagline || "", "",
+      "## 完整提示词", "", result.system_prompt || "", "",
+      "## 轻量版", "", result.compact_prompt || "", "",
+      "## 语感样例", "",
+      ...(Array.isArray(result.voice_samples) ? result.voice_samples.map((sample) => "- " + sample) : []),
+      "",
+    ].join("\n");
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = element("a");
+    anchor.href = objectUrl;
+    anchor.download = "Persona-Skill-" +
+      String(result.name || "persona").replace(/[\\/:*?\"<>|]/g, "_").slice(0, 40) + ".md";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(objectUrl);
+    toast("Markdown 已导出。");
   }
 
   const IMPORT_JOB_LABELS = {
@@ -1830,6 +2096,9 @@ export const ADMIN_JS = String.raw`(() => {
   $("#share-create-button").addEventListener("click", createShareLink);
   $("#share-copy-button").addEventListener("click", copyCreatedShareLink);
   $("#submission-refresh-button").addEventListener("click", () => loadSubmissions(true));
+  $("#generate-skill-button").addEventListener("click", generateSkill);
+  $("#generation-refresh-button").addEventListener("click", () => loadGeneration(true));
+  $("#generation-speaker").addEventListener("change", renderGenerationPanel);
   $("#import-source-kind").addEventListener("change", applyImportAccept);
   $("#import-file-input").addEventListener("change", renderSelectedImportFiles);
   $("#import-upload-button").addEventListener("click", uploadSelectedFiles);
@@ -1861,6 +2130,11 @@ export const ADMIN_JS = String.raw`(() => {
     state.importRequestId += 1;
     state.shareRequestId += 1;
     state.submissionRequestId += 1;
+    state.generationRequestId += 1;
+    state.generationStatus = null;
+    state.generationLoading = false;
+    state.generationBusy = false;
+    renderGenerationPanel();
     state.submissions = [];
     state.submissionQuestionLabels = {};
     state.submissionLoading = false;
