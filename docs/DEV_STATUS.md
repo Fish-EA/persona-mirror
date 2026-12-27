@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：commit 438a63acca06060ed47c761fad379197885e9461，GitHub Actions run 52007639476 成功；全部测试与独立 HTML 构建均通过。
+- 最新完整 CI：当前分支 HEAD `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，GitHub Actions run `52034715127` completed / success；`npm test` 120/120 pass，0 fail / 0 skipped，独立 HTML build 成功。该 run 已覆盖本文件、管理页代码与测试的最新提交。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -188,6 +188,8 @@
 
 ## 人物级彻底清理实施进度（2026-12-27）
 
+> 本节及下方“尚未完成”等内容是主体实现前的阶段快照；后续“合并实现进度”“最新人物擦除校验”和文末“最新补充”覆盖这些旧状态。请按时间顺序读取，勿将旧清单当成当前状态。
+
 ### 已提交到开发分支（尚未部署）
 
 - 新增 `migrations/0006_person_erasure_freeze.sql`：为 `people` 增加 `erasure_status`（active / pending）和请求时间；为人物关联写入添加数据库级冻结触发器；将 persona / evidence 修订、文件 manifest、任务事件、文件事件和 audit_log 的原有删除保护改为“只有关联人物处于 pending 时才允许删除”。普通状态仍禁止删除。
@@ -203,13 +205,13 @@
 - 尚未实现按人物前缀列举 Tigris 对象、分页遍历版本 / delete markers、Soft Delete purge 或处理对象孤儿。
 - 尚未实现可恢复的 D1 人物级删除事务；数据库触发器目前只是为后续删除建立受控边界。
 - Migration 0006 尚未在隔离 SQLite/D1 环境做真实触发器行为验证；现有 CI 测试主要验证 Worker API 逻辑，不等于迁移在真实 D1 已成功。
-- 尚未加入管理 UI 的确认按钮 / pending 状态 / 清理结果提示；当前只有受保护 API。
+- （当时记录）尚未加入管理 UI；该项已在文末“最新补充：Owner 人物清理管理界面”中完成分支代码实现。
 - ATiLink / AI 供应商端留存、浏览器本地数据和 D1 Time Travel 恢复策略仍未完成专项方案。
 - 按用户要求，声音采样室、录音数据、IndexedDB、ZIP 导出和 ATiLink 声音包本阶段保持现状，不做变更。
 
 ### 发布轮次估算
 
-- 针对**人物级彻底清理机制本身**，当前估算仍需约 3–5 轮：Tigris 完整对象 / 版本删除；D1 原子清理与失败续跑；Owner 管理 UI；隔离迁移/并发/失败测试；最后发布前复核。
+- （当时的早期估算，已过时）预计还需 3–5 轮；后续 Tigris、D1 主体代码和 Owner 管理 UI 已在开发分支完成，当前工作转为代码审查、真实 Tigris 临时对象验收方案、备份/外部副本边界及发布前审批。
 - 该估算不代表整套 Cloudflare 网站版已接近公开发布。网站版分享链接、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍是独立里程碑。
 
 ## 人物级彻底清理：合并实现进度（2026-12-27）
@@ -237,13 +239,13 @@
 - 真实 D1 仍只应用 0001–0005，migration 0006 尚未 apply。
 - Cloudflare Worker 仍为 Version 21；分支代码尚未部署。
 - 本轮未发起真实 Tigris Bucket 请求，没有上传、删除或清理任何真实对象/人物资料。Bucket 实际 Snapshot / Soft Delete / Fork / Object Lock 设置仍未核实。
-- 尚未完成管理 UI 的清理确认、pending 状态、清理结果和失败恢复界面。
+- （此处为管理 UI 完成前的历史状态）Owner 清理确认 / pending 状态入口已在文末最新补充中实现；匿名化故障诊断仍待设计。
 - ATiLink / AI 服务商、浏览器本地副本、Cloudflare Logs、D1 Time Travel 和备份恢复范围仍未完成专项验收。
 - 用户未逐次授权前，不应用 migration 0006、不部署、不执行真实人物删除。
 
 ### 阶段估算修订
 
-- **人物级彻底清理的主体代码已完成**；目前剩余主要是最终 CI 复核、代码审查、真实 Tigris 临时对象联调方案、管理 UI 和发布前的外部副本/备份边界核验。不要再沿用先前“还需 3–5 轮实现 Tigris 与 D1 主体”的估算。
+- **人物级彻底清理的主体代码与 Owner 管理界面均已完成**；目前剩余主要是最终 CI 复核、人工代码审查、真实 Tigris 临时对象联调方案、备份/外部副本边界和发布前审批。不要再沿用先前“还需 3–5 轮实现 Tigris 与 D1 主体”的估算。
 - 这不等于整套 Cloudflare 网站版已能公开发行。分享链接管理、公开问卷、多岗位 AI 流水线、结果交付和整体端到端验收仍是独立里程碑。
 
 ## 最新验证补充（2026-12-27）
@@ -258,7 +260,7 @@
 - 最新代码/测试提交：`d90c101452a3908fe929b6e10efdd1005ae19aa1`，Actions run `52033820601` completed/success；120/120 tests pass，独立 HTML build success。
 - 新增 D1 对象 key 对账：擦除处理会读取 `storage_objects` 与 `ingestion_file_manifest` 中该人物的全部 object key；若任何已登记 key 不属于 `people/{personId}/`，流程暂停并保留 pending，防止只清理预期前缀后删掉 D1 元数据、遗留实际对象。
 - Tigris 对象清理和 D1 transaction 主体均通过 CI / SQLite 隔离测试；真实 Tigris Bucket 仍未联调，真实 D1 migration 0006 仍未应用，Worker 仍 Version 21。
-- 因此本阶段完成的是分支代码与隔离验证，不是已部署可操作的线上功能；管理 UI、真实 Tigris 临时对象验收、外部副本/备份边界仍是发布前工作。声音采样继续保持不动。
+- 因此本阶段完成的是分支代码与隔离验证，不是已部署可操作的线上功能；真实 Tigris 临时对象验收、外部副本/备份边界和发布前审批仍未完成。Owner 管理 UI 已于后续补充完成。声音采样继续保持不动。
 
 
 ## 最新补充：Owner 人物清理管理界面（2026-12-27）
@@ -281,3 +283,12 @@
 - 真实 Tigris Bucket 配置与网络操作仍未核验；没有真实对象删除或人物擦除。
 - 备份 / Time Travel、平台日志、ATiLink / AI 服务商副本边界仍需专项核实。
 - 未修改 `public/voice-studio.js`、声音录制、IndexedDB、声音 ZIP、ATiLink 声音包；未修改 DNS、正式域名、Worker Route、Custom Domain、workers.dev 或 Preview。
+
+
+## 最新自检补充（2026-12-27）
+
+- 当前分支 HEAD：`338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`；最新 Actions run `52034715127` 对应该 SHA，completed / success。
+- 最新 run 日志逐项确认：`npm test` 为 120/120 pass、0 fail、0 skipped；`npm run build` 成功。
+- 最近 10 个提交的差异仅涉及 `src/admin/assets.mjs`、`tests/worker.test.mjs` 与三份项目状态/交接文档；未改动 Worker 后端逻辑、migration、Tigris 核心模块或声音采样文件。
+- 管理 UI 测试是静态脚本内容/语法/HTML/CSS 检查，不是浏览器点击 E2E；真实 Tigris 网络、真实 D1 migration 0006、Worker 部署仍未验证/执行。
+- 页面 pending 时仍显示人物标题、ID 和顶部摘要统计；实际可操作入口只剩手动刷新状态。逐人错误详情未持久化，匿名化故障诊断仍待设计。
