@@ -325,3 +325,10 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 该测试使用隔离 SQLite fixture，不访问真实 D1，不执行真实人物擦除。
 - 仍保持：真实 D1 仅 applied 0001–0005；migration 0006 未应用；Cloudflare Worker 仍 Version 21；真实 Tigris 未联调；没有部署 / DNS / Route 变更。
 - 用户要求声音采样暂缓，`public/voice-studio.js`、录音、IndexedDB、ZIP 和 ATiLink 声音包未修改。
+
+## 12. 最新擦除保护补充（2026-12-27）
+
+- 当前最新代码/测试提交：`d90c101452a3908fe929b6e10efdd1005ae19aa1`；Actions run `52033820601` 成功：120/120 tests pass，独立 HTML build success。
+- D1 擦除开始前会读取该人物的 storage_objects 与 ingestion_file_manifest object_key；只要有登记 key 不以 `people/{personId}/` 开头，就 fail closed 并保留 pending，绝不直接删 D1 元数据。
+- 真实 Tigris Bucket 仍未联调，真实 D1 migration 0006 未应用，Worker 仍 Version 21。没有真实对象删除、真实人物清理、迁移 apply 或部署。
+- 本轮仍不改 `public/voice-studio.js`、声音录制 UI、IndexedDB、ZIP 或 ATiLink 声音包。
