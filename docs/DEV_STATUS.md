@@ -7,7 +7,7 @@
 - 仓库：Fish-EA/persona-mirror（用户自己的 Fork）。
 - 开发分支：feature/cloud-foundation。
 - 上游仓库只读；main 未修改；没有创建 PR 或合并。
-- 最新完整 CI：当前分支 HEAD `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，GitHub Actions run `52034715127` completed / success；`npm test` 120/120 pass，0 fail / 0 skipped，独立 HTML build 成功。该 run 已覆盖本文件、管理页代码与测试的最新提交。
+- 最新完整 CI：当前分支 HEAD `49cfc9bef18034967e18a7baf3b3c61d90d1eff6`，GitHub Actions run `52035474973` completed / success；`npm test` 120/120 pass，0 fail / 0 skipped，独立 HTML build 成功。该 run 已覆盖本文件、管理页代码与测试的最新提交。
 - 数据库结构通过编号迁移及 SHA-256 checksum 管理；已应用迁移不修改，后续只追加新迁移。
 
 ## Cloudflare 开发资源
@@ -289,7 +289,7 @@
 
 ## 最新自检补充（2026-12-27）
 
-- 当前分支 HEAD：`338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`；最新 Actions run `52034715127` 对应该 SHA，completed / success。
+- 当前分支 HEAD：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；最新 Actions run `52035474973` 对应该 SHA，completed / success。
 - 最新 run 日志逐项确认：`npm test` 为 120/120 pass、0 fail、0 skipped；`npm run build` 成功。
 - 最近 10 个提交的差异仅涉及 `src/admin/assets.mjs`、`tests/worker.test.mjs` 与三份项目状态/交接文档；未改动 Worker 后端逻辑、migration、Tigris 核心模块或声音采样文件。
 - 管理 UI 测试是静态脚本内容/语法/HTML/CSS 检查，不是浏览器点击 E2E；真实 Tigris 网络、真实 D1 migration 0006、Worker 部署仍未验证/执行。
