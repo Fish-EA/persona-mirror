@@ -9,6 +9,8 @@ import { extractImportJob, persistImportJobEvidence, recordImportProcessingFailu
 import { computeFileDeleteRetryDelayMs, getFileDeleteErrorCode, FILE_DELETE_RECOVERY_BATCH_SIZE } from "./ingestion/deletions.mjs";
 import { processPendingPersonErasure } from "./ingestion/person-erasure.mjs";
 
+const IMPORT_UPLOAD_OPERATION_LEASE_MS = 2 * 60 * 60 * 1000;
+
 const BASE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store",
@@ -1546,6 +1548,7 @@ async function handlePersonImportFileDelete(request, env, admin, url, personId, 
 
 async function handlePersonImportUpload(request, env, admin, url, personId, fileId) {
   let storedObjectKey = null;
+  let storageOperationId = null;
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405, { Allow: "POST" });
   }
@@ -1605,6 +1608,26 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
     }
 
     const startedAt = new Date().toISOString();
+    const operationId = crypto.randomUUID();
+    const operationExpiresAt = new Date(
+      Date.parse(startedAt) + IMPORT_UPLOAD_OPERATION_LEASE_MS,
+    ).toISOString();
+    const operationLease = await env.DB.prepare([
+      "INSERT INTO person_storage_operations (id, person_id, operation_type, started_at, expires_at)",
+      "SELECT ?, ?, 'upload', ?, ?",
+      "WHERE EXISTS (SELECT 1 FROM people WHERE id = ? AND archived_at IS NULL AND erasure_status = 'active')",
+      "AND EXISTS (SELECT 1 FROM ingestion_file_manifest WHERE id = ? AND person_id = ?",
+      "AND deleted_at IS NULL AND deletion_status = 'active'",
+      "AND upload_status IN ('pending_upload','failed'))",
+    ].join(" ")).bind(
+      operationId, personId, startedAt, operationExpiresAt,
+      personId, fileId, personId,
+    ).run();
+    if (Number(operationLease?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: "person_erasure_or_upload_conflict" }, 409);
+    }
+    storageOperationId = operationId;
+
     await env.DB.batch([
       env.DB.prepare(
         "INSERT INTO ingestion_job_events (id, job_id, event_type, details_json, created_by, created_at) VALUES (?, ?, 'upload_started', ?, ?, ?)",
@@ -1740,6 +1763,15 @@ async function handlePersonImportUpload(request, env, admin, url, personId, file
       try { await deleteStoredObject({ env, objectKey: storedObjectKey }); } catch {}
     }
     return json({ ok: false, error: "database_or_storage_unavailable" }, 503);
+  } finally {
+    if (storageOperationId) {
+      try {
+        await env.DB.prepare("DELETE FROM person_storage_operations WHERE id = ?")
+          .bind(storageOperationId).run();
+      } catch {
+        // If the lease cannot be released, its expiry safely delays erasure.
+      }
+    }
   }
 }
 
