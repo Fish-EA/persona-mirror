@@ -299,7 +299,7 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 ### 测试状态
 
 - Migration 0006 已加入 SQLite 独立 fixture 与实际 SQL/trigger 执行测试。
-- commit f7e11a39f3ab363149c93b393a8e5717aa40c624 的 Actions run 52033076550 成功：118/118 tests pass，独立 HTML build 成功。
+- 最新完整代码 CI：commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb，Actions run 52033171404 成功：118/118 tests pass，独立 HTML build 成功。
 - Worker Cron 公平性修复 commit 8a019a8a06eb5e99761943ff3ce5c4c484bf8feb 对应 run 52033171404，需要用最新 Actions 状态确认。
 - 文档变更会触发新的 CI；接手时必须重新核对当前 branch HEAD 与最新 run，不要沿用上面的历史 SHA。
 
