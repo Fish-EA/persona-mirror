@@ -4,7 +4,7 @@
 
 最后核对：2026-12-27（America/Los_Angeles）
 
-最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。最近文档同步 HEAD `a7378ef7b0cd520f93e373ec5d06675969678d5c` 的 run `52035639501` 也成功，120/120 tests pass，build success。
+最近一次完整运行时代码验证基准：`49cfc9bef18034967e18a7baf3b3c61d90d1eff6`；Actions run `52035474973` completed / success（120/120 tests pass，独立 HTML build success）。
 
 ## 0. 接手时先读什么
 
@@ -347,7 +347,7 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 清理申请受理后，人物显示 pending / “彻底清理中”；名称和备注编辑、资料导入、证据区域会被禁用或收起。详情仍显示人物标题、ID 和顶部摘要统计，可执行操作只剩手动刷新状态。后台全部清理完成后，人物主记录会被删除，列表不再显示。
 - Owner 可手动刷新状态：仍查到 pending 时明确表示未完成；人物详情 404 时提示活动档案已移除。
 - 因用户已选 A 政策，完成后不保存逐人完成回执；逐人失败原因也不写入持久状态。当前页面无法显示逐人错误原因，若长期 pending，需要后续设计不关联人物身份的运维诊断。
-- UI 与测试提交：`edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390`；Actions run `52034612458` completed/success，head SHA 与提交一致。其后分支 HEAD `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0` 的 run `52034715127` 也成功：120/120 tests pass，独立 HTML build success。管理 UI 检查为脚本字符串/语法和 HTML/CSS 结构断言，不是浏览器真实交互 E2E。其后最新分支 HEAD 为 `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，run `52034715127` 亦 completed/success；日志确认 120/120 tests pass、独立 HTML build success。前端测试为静态脚本断言/语法和 HTML/CSS 检查，不是浏览器真实点击 E2E。
+- UI 与测试提交：`edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390`；Actions run `52034612458` completed / success，head SHA 与提交一致。管理 UI 检查为脚本字符串/语法和 HTML/CSS 结构断言，不是浏览器真实交互 E2E。其后运行时代码验证基准见第 14 节。
 - 本轮只更新代码和测试/交接文档；没有 apply migration 0006、deploy Worker、访问真实 Tigris、删除真实对象/人物数据，也未修改 DNS、路由或声音采样功能。
 - 下一步优先级：先完成人工代码审查与匿名化故障诊断设计，再讨论真实 Tigris 临时对象验证方案。所有真实环境操作继续单独取得用户授权。
 
