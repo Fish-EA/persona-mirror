@@ -259,3 +259,25 @@
 - 新增 D1 对象 key 对账：擦除处理会读取 `storage_objects` 与 `ingestion_file_manifest` 中该人物的全部 object key；若任何已登记 key 不属于 `people/{personId}/`，流程暂停并保留 pending，防止只清理预期前缀后删掉 D1 元数据、遗留实际对象。
 - Tigris 对象清理和 D1 transaction 主体均通过 CI / SQLite 隔离测试；真实 Tigris Bucket 仍未联调，真实 D1 migration 0006 仍未应用，Worker 仍 Version 21。
 - 因此本阶段完成的是分支代码与隔离验证，不是已部署可操作的线上功能；管理 UI、真实 Tigris 临时对象验收、外部副本/备份边界仍是发布前工作。声音采样继续保持不动。
+
+
+## 最新补充：Owner 人物清理管理界面（2026-12-27）
+
+### 已完成（仅开发分支）
+- `src/admin/assets.mjs` 增加 Owner 身份读取；只有 `/api/admin/me` 返回 `role=owner` 时才显示彻底清除入口。
+- 清理申请前展示不可逆范围与备份 / 平台日志 / 第三方副本限制，要求二次确认并键入 `ERASE_PERSON_DATA`，再调用现有 Owner-only 同源 API。
+- 人物进入 `pending` 后，列表显示“彻底清理中”；详情页禁用名称/备注编辑、隐藏导入和证据区域，只保留状态与刷新入口。
+- 手动刷新仍是 pending 时，界面明确显示“仍待清理”，不误报完成。人物详情返回 404 时，关闭详情并提示活动档案已移除。
+- 按政策 A，完成后不保存逐人完成回执；当前也不持久化逐人清理失败详情。长期 pending 只能显示未完成，匿名化运维诊断方案尚未做。
+
+### 验证
+- Worker 管理页测试增加 Owner 身份门槛、确认短语、清理状态入口、HTML/CSS 结构断言。
+- UI 与测试提交：`edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390`。
+- GitHub Actions run `52034612458`：completed / success。此 run 的 head SHA 与测试提交一致。
+- 先前人物擦除核心实现的 120 项测试已通过；本次提交主要扩充既有管理页测试断言，没有声称新增测试用例数量。
+
+### 仍未发生 / 未验收
+- migration 0006 仍未 apply，Worker 仍是 Version 21，本轮 UI/清理逻辑尚未 deploy。
+- 真实 Tigris Bucket 配置与网络操作仍未核验；没有真实对象删除或人物擦除。
+- 备份 / Time Travel、平台日志、ATiLink / AI 服务商副本边界仍需专项核实。
+- 未修改 `public/voice-studio.js`、声音录制、IndexedDB、声音 ZIP、ATiLink 声音包；未修改 DNS、正式域名、Worker Route、Custom Domain、workers.dev 或 Preview。
