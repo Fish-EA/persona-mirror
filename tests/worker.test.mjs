@@ -1873,6 +1873,12 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(script, /uploadFileWithProgress/);
   assert.match(script, /XMLHttpRequest/);
   assert.match(script, /loadImports/);
+  assert.match(script, /api\("\/api\/admin\/me"\)/);
+  assert.match(script, /state\.isOwner = identity\.admin\?\.role === "owner"/);
+  assert.match(script, /renderErasureStatus/);
+  assert.match(script, /refreshErasureStatus/);
+  assert.match(script, /ERASE_PERSON_DATA/);
+  assert.match(script, /\/api\/admin\/people\/.*\/erase/);
   assert.match(script, /pending_upload/);
   assert.match(script, /最多选择 10 个文件/);
   assert.match(script, /evidence-edit-reason/);
@@ -1893,6 +1899,9 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(html, /id="import-source-kind"/);
   assert.match(html, /id="import-upload-button"/);
   assert.match(html, /id="import-job-list"/);
+  assert.match(html, /id="erase-section"/);
+  assert.match(html, /id="erase-button"/);
+  assert.match(html, /id="erase-check-button"/);
   const css = await (await worker.fetch(
     new Request("https://dev.example.test/admin/styles.css"), env, ownerContext
   )).text();
@@ -1900,6 +1909,8 @@ test("owner can load the collection room and its same-origin assets with a stric
   assert.match(css, /\.revision-item/);
   assert.match(css, /\.import-job-card/);
   assert.match(css, /\.import-progress-bar/);
+  assert.match(css, /\.erase-status\.pending/);
+  assert.match(css, /\.tag\.erasure-pending/);
 });
 
 test("collection room rejects unsupported methods", async () => {
