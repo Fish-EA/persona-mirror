@@ -136,7 +136,7 @@ Cloudflare 账户名称：`Fish`
 
 用户已明确选择 **政策 A：尊重人物彻底删除其资料的请求**。清理完成后，活动主系统不得保留该人物的原始文件、证据、人格档案/修订、问卷提交、分享链接、导入任务/事件和相关审计记录；只允许保留无 personId、姓名、文件名、内容或逐人映射的全局汇总计数。
 
-完整政策与实现状态见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。当前仅完成 migration 0006 草案和 Owner-only 冻结入口；迁移未应用、完整 Tigris / D1 擦除尚未实现。
+完整政策与实现状态见 [`docs/PERSON_DATA_ERASURE.md`](PERSON_DATA_ERASURE.md)。当前开发分支已实现 migration 0006、人物冻结、Tigris 对象/版本清理、D1 原子擦除与 Owner 管理 UI；迁移尚未应用，Worker 尚未部署，真实 Tigris 尚未联调，因此真实环境仍不可用于人物擦除。
 
 **管理后台真实权限范围补充：**
 - 当前 Worker / Access 为 Owner-only，网站按单人运营；目前不存在第二个管理员或分享者运营角色。
@@ -243,7 +243,7 @@ Cloudflare 账户名称：`Fish`
 
 > 本节记录清理主体实现之前的阶段状态；后续第 10–14 节为递进更新，覆盖本节中“尚未实现”的历史内容。接手时以最后一节和当前 GitHub HEAD / CI 为准。
 
-本节为最新状态，覆盖本文件较早记录的“尚未创建 migration 0006”等历史状态。
+本节记录当时主体代码的最新状态；后续第 13–14 节继续补充了 Owner UI 和文件自检结果。
 
 当前开发分支：feature/cloud-foundation。
 Worker 冻结逻辑与测试提交：9e9e4d4cb8b2fd4cdf4e2d40d0307b3cd667eb3e。
@@ -284,7 +284,9 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 
 当前人物级彻底清理机制预计还需约 3–5 轮完成代码实现、隔离验证、测试和发布前复核。这个估算只针对数据清理功能，不等于整套 Cloudflare 网站版已可公开发行；分享链接、公开问卷、多岗位 AI 流水线、结果交付和端到端验收仍是独立的后续里程碑。
 
-## 10. 最新状态补充（2026-12-27，覆盖第 9 节较早的清理进度）
+## 10. 主体实现阶段状态补充（2026-12-27，覆盖第 9 节较早的清理进度）
+
+> 本节记录人物级清理主体代码完成、但 Owner UI 尚未补齐时的状态；UI 后续进展见第 13 节。
 
 人物级彻底清理的主体代码已在本分支完成，不应再把第 9 节早先的 3–5 轮实现估算当作当前状态。
 
@@ -343,7 +345,7 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 清理申请受理后，人物显示 pending / “彻底清理中”；名称和备注编辑、资料导入、证据区域会被禁用或收起。详情仍显示人物标题、ID 和顶部摘要统计，可执行操作只剩手动刷新状态。后台全部清理完成后，人物主记录会被删除，列表不再显示。
 - Owner 可手动刷新状态：仍查到 pending 时明确表示未完成；人物详情 404 时提示活动档案已移除。
 - 因用户已选 A 政策，完成后不保存逐人完成回执；逐人失败原因也不写入持久状态。当前页面无法显示逐人错误原因，若长期 pending，需要后续设计不关联人物身份的运维诊断。
-- UI 与测试提交：`edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390`；Actions run `52034612458` completed/success，head SHA 与提交一致。其后最新分支 HEAD 为 `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，run `52034715127` 亦 completed/success；日志确认 120/120 tests pass、独立 HTML build success。前端测试为静态脚本断言/语法和 HTML/CSS 检查，不是浏览器真实点击 E2E。
+- UI 与测试提交：`edf9d97f0dd5e36f6e1e4c743f9b14c86cbb9390`；Actions run `52034612458` completed/success，head SHA 与提交一致。其后分支 HEAD `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0` 的 run `52034715127` 也成功：120/120 tests pass，独立 HTML build success。管理 UI 检查为脚本字符串/语法和 HTML/CSS 结构断言，不是浏览器真实交互 E2E。其后最新分支 HEAD 为 `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，run `52034715127` 亦 completed/success；日志确认 120/120 tests pass、独立 HTML build success。前端测试为静态脚本断言/语法和 HTML/CSS 检查，不是浏览器真实点击 E2E。
 - 本轮只更新代码和测试/交接文档；没有 apply migration 0006、deploy Worker、访问真实 Tigris、删除真实对象/人物数据，也未修改 DNS、路由或声音采样功能。
 - 下一步优先级：先完成人工代码审查与匿名化故障诊断设计，再讨论真实 Tigris 临时对象验证方案。所有真实环境操作继续单独取得用户授权。
 
