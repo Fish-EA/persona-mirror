@@ -161,21 +161,23 @@
 8. 不擅自开启 workers.dev、Preview、自定义域名或任何公网路由。
 
 
-## 下一阶段决策（2026-12-27）
+## 下一阶段决策（2026-12-27，早期盘点快照）
+
+> 以下条目记录最初方案设计时的状态；migration 0006、Tigris/D1 清理主体与 Owner UI 已在下方后续阶段实现。真实 D1 apply、真实 Tigris 网络验收和 Worker 部署仍未进行。
 
 - 用户已选择人物级彻底清理政策 A：尊重人物要求删除其全部资料的选择。
 - 清理完成后，活动主系统不保留该人物的原始文件、证据及修订、人格档案及修订、问卷提交、分享链接、导入任务及事件、文件事件和关联审计记录。
 - 仅允许留下无逐人映射的全局汇总计数；不得保留 personId、姓名、文件名、对象 key、内容、哈希或逐人回执。
 - 归档人物和逐文件删除继续保持现有含义，不得误报为人物彻底清理。
-- 详细设计见 `docs/PERSON_DATA_ERASURE.md`。目前仅完成政策与设计，尚未实现。
+- （早期状态）当时仅完成政策与设计；当前分支实现状态见本文后续“合并实现进度”及最新补充。
 - 下一步先完成所有写入口冻结清单、Tigris 全对象枚举/删除验证，以及 D1 受控审计删除例外设计；随后再设计 migration 0006。
 - 已应用迁移 0001–0005 不得修改；migration 0006 尚未创建。
 - 已从官方文档核对 D1 Time Travel 7/30 天（具体账户计划未知）、Cloudflare Workers Logs 最长 7 天、Tigris Soft Delete / 版本 / Snapshot 机制；实际 Tigris Bucket 设置及 D1 账户计划仍待确认，不能声称所有副本即时擦除。
 - 本轮只读核对确认当前业务数据表为 0 行；没有创建迁移、写入 D1 业务数据、调用 Tigris 网络操作或部署 Worker。
 - 2026-12-27 完成人物资料清理第一轮代码盘点，详见 `docs/PERSON_DATA_ERASURE.md`：已列出 Worker 人物写入 API、scheduled 后台写入路径、当前 D1 人物关联表、audit_log target_type 归属映射，以及浏览器本地存储和 AI / ATiLink 外部副本。
 - 当前 `share_links` / `survey_submissions` 表已存在，但 Worker 尚无公开分享/问卷写入路由；未来实现时必须加入人物冻结和清理范围。
-- 当前 Tigris 对象 key 使用 `people/{personId}/imports/{fileId}/{sha256}`；单对象删除已实现，但按人物前缀列举对象尚未实现，彻底清理需补充并验证，且不能漏掉孤立对象。
-- Tigris 官方 S3 API 支持 ListObjectsV2（含 prefix / pagination）与 ListObjectVersions；但当前仓库代码尚未实现按人物前缀列举、版本列举或快照清理。
+- （早期状态）当时仅有单 key 删除；人物前缀枚举、版本删除与 Soft Delete purge 已在后续实现中加入，但仍未做真实 Bucket 网络验收。
+- Tigris 官方 S3 API 支持 ListObjectsV2（含 prefix / pagination）与 ListObjectVersions；开发分支已接入这些操作，实际 Bucket 配置与网络行为仍待真实验收。
 - Tigris Soft Delete 是 Bucket 级设置；若启用，普通 DELETE 后对象可恢复 7–90 天（首次启用默认 7 天），并继续占用存储。永久清除需按版本 ID + `X-Tigris-Soft-Delete: true` 单独 purge；快照中的旧对象不会被 live DELETE 清除。Object Lock / Legal Hold 也可能阻止删除。当前 Bucket 实际配置未知。
 - 目前采集室显示的原始文件 `deleted` 只代表当前代码收到 Tigris DELETE 成功/404；不能据此宣称 Soft Delete 副本、历史版本或 snapshots 已永久清除。
 - 补充：Tigris Snapshot Bucket 上，不带 versionId 的普通 DELETE 会创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 与所有快照中移除该版本。若 Soft Delete 同时开启，还需永久 purge 软删除版本。当前 Bucket 类型/配置未核实。
