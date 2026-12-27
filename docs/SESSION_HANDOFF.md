@@ -477,3 +477,63 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 - 响应不返回密钥或模型输出，只返回 provider/model/responseReceived；测试请求 max output tokens 限制为 16，管理员每小时最多 40 次写操作。
 - Owner 生成面板增加 AI 连接测试按钮，未配置密钥时禁用。
 - 当前只有模拟 provider 的单元/Worker 测试；真实 Worker Secret 未设置，未部署，未发生真实服务商调用。
+
+
+---
+
+## 23. 最新执行交接（2026-12-27：D1 迁移 + Cloudflare 发布干跑）
+
+### 当前 Git 状态
+
+- 只在 `Fish-EA/persona-mirror` 的 `feature/cloud-foundation` 分支。
+- 最新代码/配置提交：`ea6fd26faead4b8e5493c4a8592ac05084363e48`。
+- 本次相关提交链：
+  - `a67f7547c22bb5be402f213d3a60181f1314dd2e`：增加 `cloudflare.config.ts`、cf 构建脚本与 CI Worker 构建。
+  - `e45477ed27478c6a06ba2df52442bbb7d56fdf02`：声明当前 Worker 已有的 Secret binding 名称，给 `public/` 加 CommonJS package 边界并恢复原题库默认 import。
+  - `398fce1c86cd33fe1609b7270d1b2d8c3c865dbc`：添加固定 Wrangler bundler `4.177.0`。
+  - `ea6fd26faead4b8e5493c4a8592ac05084363e48`：将 `cf deploy --prebuilt --dry-run` 加入 CI。
+- 最新 Actions：run `52054878253`，completed / success，URL：`https://github.com/Fish-EA/persona-mirror/actions/runs/52054878253`。163/163 pass、0 fail、0 skipped；`npm run build` success（standalone HTML 270.1 KiB）；`npm run build:worker` success；Cloudflare deploy dry-run success。
+- Worker dry-run 输出上传大小 561.91 KiB（gzip 127.12 KiB），确认 `env.DB -> persona-mirror-dev`。Dry-run 明确 no traffic changes / exits now，没有上传或部署任何 Worker 版本。
+- 根 `package.json`：`type=module`、Node >=22.19.0、固定 `cf@1.4.0` 和 `wrangler@4.177.0`，script `build:worker`。新增 `public/package.json` 的 `type=commonjs`，仅改变 Node 对原始 UMD 文件的模块解释边界，不改原始声音/问卷/引擎源码。CI 用 Node 22.19.0。
+- `cloudflare.config.ts` 固定 account / Worker `persona-mirror-dev-api` / D1 `persona-mirror-dev`；Cron `*/5 * * * *`；8 个已有 Secret binding 仅声明名称：`ADMIN_OWNER_EMAIL`、`ADMIN_EMAIL_ALLOWLIST`、`STORAGE_PROVIDER`、`STORAGE_BUCKET`、`STORAGE_ENDPOINT`、`STORAGE_REGION`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`。没有写出、读取或上传任何 Secret 值。
+- 没有配置 `SOULPRINT_API_KEY`；当前 Worker 代码将其视为可选，不阻塞公开问卷本身。尚未设置真实服务商 Key。
+
+### 当前真实 D1 状态
+
+- 数据库 `persona-mirror-dev` UUID `a3f4a68f-6804-497a-8ae2-e62051468ced`。
+- 已验证 `schema_migrations` 现有 0001–0007；0006 SHA-256 `47e00bf17417b87814dbe23ace5f82e56389107f8323624597b7aa4d6b21d59a`；0007 SHA-256 `4659ba134e5f67d4a87080eeb638eaa5b531fe4e0b669a477fd6d97a2d331b24`。
+- 0006 读回：`people.erasure_status` / `erasure_requested_at`、`person_erasure_diagnostics`、`person_erasure_metrics`、`person_storage_operations` 与相关 erasure triggers 均存在。
+- 0007 读回：`share_links.survey_mode TEXT NOT NULL DEFAULT 'deep'`。
+- 迁移前 bookmark：`0000006e-00000000-0000514e-deba0315493bcea24fdf5a84d2c8d0e9`。
+- 迁移前 `people`、`share_links`、`survey_submissions`、`ingestion_file_manifest`、`storage_objects`、`ingestion_jobs` 和 `audit_log` 均为 0 条。迁移期间没有人物数据被删除或改写。
+- 旧文档章节中“migrations 0006/0007 尚未 apply”是此前真实状态快照；自本次完成后应以本节与新状态文档为准。
+
+### 实际云端 Worker / 入口状态（未部署）
+
+- 当前真实 Worker 仍是 Version 21，Version ID `5266d330-49c1-4d6f-9adc-bf53084b4b4d`，Deployment ID `0c69d409-82f1-4564-a99f-1d34dcd9ec81`。没有部署本次分支新版本。
+- `workers.dev` disabled，Preview disabled，Worker Routes / Custom Domains 列表为空；不允许为了赶进度而绕开此边界。
+- Cloudflare Access 应用 `Persona Mirror - Development Worker` 及一条 Owner allow policy 存在，但应用的 domain 未配置，登录和请求保护尚未 E2E 验证。
+- 当前 Cloudflare 账户查询不到 `qzz.io` Zone，所以无法从此账户直接绑定 `fishe.qzz.io`。本次没有改 DNS、Zone、Route、Custom Domain、workers.dev 或 Preview。
+- D1 已更新、Worker 仍是旧版，这两个事实必须同时陈述；D1 migration 通过不等于 Worker 代码已生效。
+
+### Tigris / AI 的真实联调阻塞
+
+- Tigris Secret binding 名称存在，但其值从未读取；未验证连通性、Bucket 配置、上传、版本列举、读回、delete marker、Soft Delete purge 或人物级清理。Snapshot / Fork / Soft Delete / Object Lock / Legal Hold / Retention 状态仍未知。
+- 不可通过 Cloudflare R2 API 查询 Tigris；本账户 R2 未启用是另一服务，不要启用 R2 作为绕行。
+- 真实 AI Secret `SOULPRINT_API_KEY` 不存在。等用户通过 Cloudflare Dashboard 的 Worker Settings → Variables and Secrets 建立同名 Secret 后，再做真实 OK 探针；不要让用户把值粘贴到聊天或 GitHub。
+- 没有真实 HTTP 入口，因此还没有手机公开问卷、答卷提交、Owner 看答卷、聊天 TXT/Markdown/JSON 导入、统一 Skill 保存/导出等端到端验证。
+
+### 仍按原决策执行
+
+- 人物彻底擦除政策 A：彻底删除人物相关原始资料和业务记录；只保留不关联人物的全局匿名计数。
+- 不动声音采样室、录音 UI、IndexedDB、声音 ZIP 与 ATiLink 包。
+- 只改 fork 开发分支；不改 main/upstream、不建 PR、不合并。
+- 不创建或打开公网入口，不绑定 `fishe.qzz.io`，直至完成 Access 保护、AI/Tigris/问卷真实验收并取得单独发布授权。
+
+### 下一次接手从这里继续
+
+1. 先实时核对 feature branch HEAD 与 Actions run，不沿用过时 SHA。
+2. 用户在 Cloudflare Dashboard 安全输入 `SOULPRINT_API_KEY`（只录入，不在对话中公开）；设置后做 OK 探针。
+3. 确定受 Access 保护的临时开发 URL/入口，之后再部署 Worker；不能直接对外开无保护 workers.dev。
+4. 先只读检查 Tigris Bucket 设置，再按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 使用随机 prefix 和合成对象做真实验收。
+5. 最后解决 `qzz.io` Zone/DNS 的实际管理账户归属，再做正式域名/生产入口审批与完整 E2E。

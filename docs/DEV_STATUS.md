@@ -391,3 +391,43 @@
 - 新增 Owner-only AI 连接探针，仅发送通用 OK 请求，不含任何人物/问卷/聊天资料。
 - 返回只包含 provider/model/响应是否收到；最大输出 token 16，每管理员每小时 40 次限额。
 - 后台增加「测试 AI 连接」按钮。真实密钥未设置，未进行真实服务商网络验收。
+
+
+---
+
+## 最新真实环境状态（2026-12-27，发布准备核验）
+
+本节覆盖旧快照中的“0006/0007 尚未 apply”状态。当前分支已完成 0006/0007 对真实开发 D1 的追加式迁移，但新 Worker 仍未部署。
+
+### Cloudflare / D1
+
+- D1：`persona-mirror-dev`，UUID `a3f4a68f-6804-497a-8ae2-e62051468ced`，`schema_migrations` 现有 0001–0007。
+- 0006 SHA-256：`47e00bf17417b87814dbe23ace5f82e56389107f8323624597b7aa4d6b21d59a`；0007：`4659ba134e5f67d4a87080eeb638eaa5b531fe4e0b669a477fd6d97a2d331b24`。读回检查通过，人物冻结字段、28 个 erasure triggers、匿名诊断/租约表、survey_mode 字段与 global 计数行均已验证。
+- 迁移前 Time Travel bookmark：`0000006e-00000000-0000514e-deba0315493bcea24fdf5a84d2c8d0e9`。迁移前业务数据计数均为 0，本次未删除或改写人物资料。
+- 新增 `cloudflare.config.ts` 固定绑定开发 Worker、D1 和每 5 分钟 Cron；列明已存在的 8 个 Secret binding 名称，但不读取 Secret 值。AI Secret 尚缺，未设为必需 binding。
+- Worker 发布配置固定 `workersDev=false`、`previewUrls=false`、无 Fetch Route、无 Custom Domain；没有打开任何公网入口。
+- 实际 Worker 仍为 Version 21，版本 ID `5266d330-49c1-4d6f-9adc-bf53084b4b4d`；本轮没有 deploy。
+
+### 构建与 CI
+
+- 最新 feature 分支 HEAD：`ea6fd26faead4b8e5493c4a8592ac05084363e48`。
+- Actions run `52054878253` success：163/163 tests、独立 HTML build、Cloudflare Worker build、`cf deploy --prebuilt --dry-run` 全通过。
+- `dist/soulprint.html` 构建大小 270.1 KiB；Worker dry-run 预计总上传 561.91 KiB / gzip 127.12 KiB，识别到 `DB` 绑定。
+- Dry-run 明确未发布、未变更流量。成功构建和 dry-run 不是线上 Worker、真实 D1 查询或真实 Provider/Tigris 联调。
+
+### 未完成与阻塞
+
+- `SOULPRINT_API_KEY` 尚未存在；真实 DeepSeek 连接测试 / Skill 生成未做。用户在 Cloudflare Dashboard → Worker → Settings → Variables and Secrets 新增同名 Secret 即可；不要通过聊天、源码、Git 或 CI 传递密钥。
+- 新代码未部署，公开分享页与答卷 API 在云端暂不可用。
+- 真实 Worker 无 HTTP ingress：workers.dev / Preview / Routes / Custom Domains 均未启用。Cloudflare Access 应用记录存在，但未绑定域名且没有登录 E2E 证据。
+- Cloudflare 当前账户无 `qzz.io` Zone，故无法在此账户绑定 `fishe.qzz.io`。尚未改 DNS / Zone / Worker Route / Custom Domain。
+- Tigris Secret binding 名称存在，但 Bucket 设置与密钥有效性未知；没有真实 Bucket 请求和临时对象验收。
+- 声音录制、IndexedDB、声音 ZIP 与 ATiLink 声音包继续保持原样。
+
+### 下一阶段安全顺序
+
+1. 用户在 Cloudflare 安全界面自行设置 `SOULPRINT_API_KEY`。
+2. 确认一个可控且受 Access 保护的开发 HTTP 入口，之后才部署新 Worker；不要提前开无保护的 workers.dev/Preview。
+3. 用无个人资料的 OK 探针验证真实 AI；再用明确同意的合成/测试人物做公开问卷、Owner 查看、TXT/Markdown/JSON 聊天证据和统一 Skill 全链路测试。
+4. 按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 先只读检查 Bucket；通过停止条件后，再对随机测试前缀使用无个人信息的小对象验证上传、版本列举、读回与最终删除。
+5. 只有确认 `qzz.io` DNS/Zone 的实际管理账户、Access 保护及所有 E2E 通过后，才单独办理正式域名绑定。

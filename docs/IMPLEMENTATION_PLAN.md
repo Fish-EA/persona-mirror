@@ -349,3 +349,45 @@
 - Owner-only `POST /api/admin/ai/test` 使用服务端现有 Worker Secret 和模型配置，调用原引擎的通用 OK 测试消息；不读取人物、问卷、聊天证据，也不写人格档案或人物审计。
 - 成功响应只返回 provider/model 和是否收到响应，不返回原始模型输出或密钥；连接测试输出 token 上限为 16，并受管理员每小时 40 次写操作限额约束。
 - Owner 生成面板增加「测试 AI 连接」按钮，显示连接成功/失败状态；未设置 `SOULPRINT_API_KEY` 时禁用。未设置真实 Secret，也未部署或测试真实服务商。
+
+
+---
+
+## 最新开发环境检查与发布准备结果（2026-12-27）
+
+> 本节是截至本日期的最新真实环境记录；若前文较早时间点仍写着 migrations 0006/0007 未应用、Worker 未配置构建器或分享流程仅完成代码，则以前文为历史快照、本节为当前状态。此节不代表已向朋友开放服务。
+
+### 已完成
+
+- 真实 D1 `persona-mirror-dev`（UUID `a3f4a68f-6804-497a-8ae2-e62051468ced`）现已应用 migrations **0001–0007**。
+- Migration 0006 的 SHA-256：`47e00bf17417b87814dbe23ace5f82e56389107f8323624597b7aa4d6b21d59a`；0007：`4659ba134e5f67d4a87080eeb638eaa5b531fe4e0b669a477fd6d97a2d331b24`。应用后已读回 `schema_migrations`、人物擦除字段/触发器、全局匿名诊断表、`share_links.survey_mode` 和默认值 `deep`。
+- 应用迁移前取得 D1 Time Travel bookmark：`0000006e-00000000-0000514e-deba0315493bcea24fdf5a84d2c8d0e9`。迁移前人物、分享链接、答卷、导入文件清单、存储对象、导入任务和审计记录均为 0 条；本次没有改写或删除人物/答卷数据。
+- 新增 `cloudflare.config.ts`，固定指向开发 Worker `persona-mirror-dev-api` 与上述 D1；Cron 保持每 5 分钟；日志/追踪开启；`workersDev=false`、`previewUrls=false`，不声明任何 HTTP Route 或 Custom Domain。
+- 配置明确声明当前 Worker 已存在的 8 个 Secret binding 名称（管理员邮箱白名单/Owner 配置与 Tigris 存储设置）；不读取或写入这些 Secret 值。尚未配置的 `SOULPRINT_API_KEY` 不在配置中设为必需项，避免 AI 未接通时阻塞公开问卷代码部署。
+- 根 `package.json` 固定 Node 最低版本 22.19.0、`cf@1.4.0`、`wrangler@4.177.0`；增加 `build:worker`。新增 `public/package.json` 的 CommonJS 范围，避免原始问卷/引擎/声音室 UMD 文件因根目录 ESM 设置而改变模块解释。声音采样文件本身未修改。
+- CI 增加 Worker 构建和部署干跑：`npm run build:worker`、`npx cf deploy --prebuilt --dry-run`。
+
+### 最新 CI 验证
+
+- 开发分支 HEAD：`ea6fd26faead4b8e5493c4a8592ac05084363e48`。
+- GitHub Actions run `52054878253` completed / success：**163/163 tests pass，0 failed，0 skipped**；独立 HTML 构建成功（270.1 KiB）；Cloudflare Worker 构建成功；Cloudflare deploy dry-run 成功。
+- Dry-run 报告 Worker bundle 561.91 KiB（gzip 127.12 KiB），识别到 D1 binding `DB -> persona-mirror-dev`，并明确标记 dry-run/no traffic changes。该步骤没有上传版本、部署、创建流量切分或修改 URL。
+- 旧 run `52054490363` 因缺少 Wrangler build tool 失败；随后添加固定 Wrangler 依赖并通过 `52054718129`，最新完整 dry-run 结果以 `52054878253` 为准。
+
+### 尚未完成的发布门槛（不要误报）
+
+1. **Worker 尚未部署。** Cloudflare 仍运行旧 Version 21（Version ID `5266d330-49c1-4d6f-9adc-bf53084b4b4d`）。dry-run 通过不代表新代码在线上。真实 deploy 会将 Worker 新版本部署为 100% 流量；尚未发生该动作。
+2. **真实 AI Provider 尚未连接。** Worker 没有 `SOULPRINT_API_KEY`。用户需要自行在 Cloudflare Worker 的 Settings → Variables and Secrets 中新增 Secret，名称为 `SOULPRINT_API_KEY`；值不要发到聊天、Git 或 CI。完成后才可做真实连接探针和统一 Skill 生成验收。
+3. **公开业务 E2E 尚未执行。** 当前 `workers.dev` 关闭、Preview 关闭、Worker Routes / Custom Domains 均为空；现有 Access 应用记录没有绑定 domain，不能宣称 Owner 登录入口已联调。公开问卷、答卷、Owner 后台、聊天导入与 Skill 生成还没有通过真实 HTTP 入口联验。
+4. **Tigris 真实 Bucket 尚未验收。** Worker 里存在 Tigris 配置 Secret binding 名称，但没有读取值、没有请求 Tigris API，也没有合成对象上传/列举/下载/删除/Soft Delete purge。Bucket Snapshot、Fork、Soft Delete、Object Lock、Legal Hold/Retention 实际配置未知；不得自行改变设置。继续按 `docs/TIGRIS_TEMPORARY_OBJECT_VALIDATION.md` 的只读预检与随机测试前缀步骤执行。
+5. **正式域名被账户归属阻塞。** 当前 Cloudflare 账户查询不到 `qzz.io` Zone；因此本账户不能直接将 `fishe.qzz.io` 绑定为 Worker Custom Domain。没有修改 DNS、Route、Custom Domain、workers.dev 或 Preview；需要先确认该域名目前由哪个账户/服务管理，并获得明确配置授权。
+
+### 五步执行状态
+
+- 第 1 步（可重复构建/发布配置）：已完成并通过 Worker build + deploy dry-run。
+- 第 2 步（D1 / AI Secret / Worker 更新）：D1 0006、0007 已完成并校验；AI Secret 缺失、Worker 尚未 deploy，故仅部分完成。
+- 第 3 步（真实业务联调）：因没有可访问且受 Access 保护的开发入口、AI Key 未配置，尚未执行。
+- 第 4 步（Tigris 临时对象 / 擦除安全验收）：离线合成沙盒和 CI 已有；真实 Bucket 验收未执行。
+- 第 5 步（正式域名）：`qzz.io` Zone 不在当前 Cloudflare 账户，未绑定，待域名管理位置确认。
+
+后续必须先补齐 AI Secret、可控且受 Access 保护的开发访问入口和 Tigris 只读配置确认，再部署新 Worker 并执行真实问卷 / AI / 对象存储 E2E。正式域名保持最后一步。
