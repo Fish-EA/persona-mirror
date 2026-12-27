@@ -251,6 +251,18 @@ function makeDb() {
               archivedAt: row.archived_at || null, erasureStatus: row.erasure_status || "active" } : null;
           }
           if (sql.includes("FROM survey_submissions ss JOIN share_links sl") &&
+              sql.includes("WHERE ss.id = ? AND sl.person_id = ?")) {
+            const submission = state.surveySubmissions.find((item) => item.id === params[0]);
+            const link = submission && state.shareLinks.find((entry) =>
+              entry.id === submission.share_link_id && entry.person_id === params[1]
+            );
+            return submission && link ? {
+              id: submission.id, shareLinkId: submission.share_link_id,
+              answersJson: submission.answers_json, submittedAt: submission.submitted_at,
+              surveyMode: link.survey_mode,
+            } : null;
+          }
+          if (sql.includes("FROM survey_submissions ss JOIN share_links sl") &&
               sql.includes("WHERE sl.person_id = ?") && sql.includes("LIMIT 1")) {
             const submission = state.surveySubmissions
               .filter((item) => {
