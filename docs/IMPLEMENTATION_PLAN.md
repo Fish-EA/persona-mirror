@@ -137,31 +137,29 @@
 - 真实 D1 migration 0005 已应用并记录 checksum；10 条新增 SQL EXPLAIN 全部 rows_written=0。真实 Tigris DELETE 与浏览器 Access E2E 尚未执行。
 - Worker Version 21：ID 5266d330-49c1-4d6f-9adc-bf53084b4b4d；Deployment ID 0c69d409-82f1-4564-a99f-1d34dcd9ec81，100% 流量。导入任务状态、删除重试提示已修正；原 D1、8 个 Secret binding、Cron、Access 与关闭中的 workers.dev/Preview 设置保持不变。
 
-### 阶段 2.11：人物资料彻底清理（政策已确认，技术设计中）
+### 阶段 2.11：人物资料彻底清理（主体代码已实现，真实环境验收待完成）
 
-用户已选择 A 政策：人物本人提出要求时，删除其所有关联资料及相关审计记录；完成后只保留不可关联到个人的全局汇总计数。
+用户已选择 A 政策：人物本人提出要求时，删除其在项目活动主系统中的全部关联资料及相关审计记录；完成后只保留不可关联到个人的全局汇总计数。
 
-- 归档人物不是删除；逐文件删除原始对象不是人物级彻底清理。
-- 清理前冻结该人物全部新增写入入口、撤销分享链接、取消导入任务和失效租约。
-- 枚举并清理 Tigris 中该人物前缀下的所有对象，包含 D1 清单中未记录的孤立对象；失败可恢复重试。
-- D1 最终清理必须按外键依赖顺序在单个事务内删除分享/问卷、证据和修订、人格档案和修订、任务/文件事件、manifest、jobs、对象元数据、该人物关联审计、清理请求及人物主记录。
-- append-only 保护默认保留；只允许在 Owner 授权、单一人物的有效 erasure request 期间删除该人物相关记录。
-- 全局审计记录和其他人物记录不得被清理流程影响。
-- 完成后只留无人物映射的全局计数，不留逐人回执或可反查映射。
-- D1 Time Travel、Tigris 版本/备份、Cloudflare Logs/Traces 的保留边界必须查明；恢复旧备份不得重新带回已擦除资料。
-- 详细设计：`docs/PERSON_DATA_ERASURE.md`。
-- 第一轮只读盘点已完成：Worker 人物写入口与 scheduled 后台写入路径、D1 人物关联表、audit_log target_type 映射、Tigris object key 规则、浏览器本地 localStorage/sessionStorage/IndexedDB，以及 AI 服务商 / ATiLink 外部副本边界均已记录。
-- 当前 Worker 尚未提供公开分享/问卷提交 API；`share_links` 与 `survey_submissions` 是已建表但尚未接入的预留结构。
-- 当前 Tigris 代码只支持按 object key 删除，尚未支持按人物前缀枚举全部对象；需要先验证 ListObjectsV2 / 对象版本行为及孤立对象清理。
-- 参与者设备上的问卷、生成结果、声音样本、下载 ZIP，以及 AI 服务商和 ATiLink 本地副本，不会因删除 D1/Tigris 自动消失；要分别设计参与者自助清理和外部副本说明。
-- 下一步：核对 ATiLink 服务端实现与 AI 供应商保留/删除流程；查明 D1 Time Travel、Tigris 版本/备份及 Cloudflare Logs/Traces 保留；随后补全写入口冻结矩阵和 migration 0006 设计。
-- Tigris 官方文档已确认 ListObjectsV2 / ListObjectVersions 能力；Soft Delete 若启用，普通 DELETE 仅产生可恢复版本（7–90 天，首次启用默认 7 天），永久 purge 必须使用版本 ID；Snapshot 中 live DELETE 不会清除快照副本；Object Lock / Legal Hold 可能阻止删除。
-- 当前 Tigris Bucket 的 Soft Delete、retention window、Snapshot 类型、Object Lock / Legal Hold 实际配置未知。现有 Worker 的 `deletion_status='deleted'` 只代表常规 DELETE 成功/404，不代表永久 purge。
-- Snapshot Bucket 的不带 versionId DELETE 只创建 delete marker，旧版本仍可能可读；按 versionId 删除才会从 Bucket 和所有快照中移除指定版本。若同时启用 Soft Delete，还需 purge 对应的 deleted version。官方提供 ListBuckets + `X-Tigris-Snapshot` 列举快照、ListObjectsV2 + `X-Tigris-Snapshot-Version` 检查快照内容。
-- D1 Time Travel 官方说明为 Free 7 天 / Paid 30 天，账户计划未知；恢复旧时间点可能复活擦除前数据。无逐人墓碑前，需讨论不含 personId 的全局恢复水位，但它会限制可恢复的历史窗口。
-- Worker Logs 目前持久化、10% 采样、query-string redaction 开启；官方最长保留 7 天。Invocation Logs 仍包含 path/headers，不含 body；query redaction 不能清除路径 ID。
-- 当前仅政策确认和设计草案；尚未创建 migration 0006，尚未改代码、执行删除或部署。已应用 migrations 0001–0005 不得修改。
+**已在 `feature/cloud-foundation` 实现并通过隔离测试：**
+- 新增 migration 0006：人物 active/pending 状态、写入冻结触发器、受控 append-only 历史/审计删除例外、仅含全局计数的汇总表，以及上传操作租约表。
+- Worker Owner-only 冻结入口：要求同源与 `ERASE_PERSON_DATA` 明确确认；冻结后撤销分享链接并取消排队/运行中的导入任务。
+- 写入口和 Cron 路径检查 pending；上传操作租约防止清理扫描与在途上传竞争。
+- Tigris 模块实现人物前缀对象列表、Snapshot 版本 / delete marker 处理、Soft Delete 独立枚举与 purge、分批 Cron 续跑；Fork、权限拒绝、不完整响应和异常状态 fail closed。
+- D1 清理在 Tigris 对象视图全部处理完成后，使用一个 batch 事务按依赖顺序清除人物关联数据；提交前核对所有登记 object key 是否属于该人物前缀，不匹配就暂停并保留 pending。
+- Owner 管理 UI 已加入清理范围提示、二次确认与输入确认短语、pending 状态、编辑/导入/证据操作冻结，以及手动状态刷新。
+- 最新 Actions run `52034715127` 对应分支 HEAD `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，completed / success；120/120 tests pass，独立 HTML build success。UI 检查为静态脚本断言/语法解析/HTML/CSS 结构检查，不是浏览器 E2E。
 
+**仍未完成 / 不可对真实人物宣称已可用：**
+- 真实 D1 仍只应用 migrations 0001–0005；0006 仅在开发分支，尚未 apply。
+- Cloudflare Worker 仍是 Version 21；新清理代码和管理 UI 尚未 deploy。
+- Tigris Bucket 的 Snapshot、Soft Delete、Fork、Object Lock / Legal Hold 实际配置未知；尚未发起真实 Tigris 网络请求或临时对象验收。
+- 没有真实人物对象或 D1 资料被删除。
+- D1 Time Travel / 备份恢复、Cloudflare Logs、ATiLink / AI 服务商留存和设备本地副本仍需核实；恢复策略不得复活已清理资料。
+- 当前 UI 不持久化逐人失败详情；长期 pending 时只能显示未完成，匿名化故障诊断仍待设计。
+- 真实环境迁移、部署或临时对象验证必须单独向用户说明影响并取得明确授权。正式域名 `fishe.qzz.io`、DNS、Worker Route、Custom Domain、workers.dev / Preview 继续保持未改动。
+
+详细实现状态与政策边界见 `docs/PERSON_DATA_ERASURE.md`、`docs/DEV_STATUS.md` 和 `docs/SESSION_HANDOFF.md`。
 ## AI 岗位调度
 
 初始岗位：
