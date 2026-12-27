@@ -573,3 +573,18 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 2. 用无登录会话验证 Access 拒绝访问；任何结果都不要泄露 API Key / Cookie / JWT。
 3. 在路径级公开例外策略设计完成前，不能将整个 Worker 公开；管理页面和 `/api/admin/*` 必须 Owner-only，参与者只允许精确访问问卷页面、静态资源和提交 API。
 4. 浏览器身份验证完成后，再单独进行开发分支部署审批和无人物数据 AI `OK` 探针。
+
+
+## 最新执行交接补充：Owner 浏览器健康检查通过（2026-12-27）
+
+- 用户手机浏览器已成功打开临时入口的 `/healthz`，返回 JSON：`ok=true`；`database=connected`；`objectStorage.configured=true`；`provider=tigris`；`reason=null`；`adminApi=cloudflare_access_and_email_allowlist_required`。
+- 这证明当前浏览器会话可到达开发 Worker，当前活动版本的 D1 状态为 connected。
+- 不能把 `objectStorage.configured=true` 当成真实 Tigris Bucket 网络验收；上传/读回/版本列举/删除/purge 均尚未测试。
+- 未提供无登录浏览器测试结果，所以匿名请求被 Access 拒绝这一负向边界仍待核实。
+- 当前 Worker 活动流量仍指向 Dashboard 创建的 Version 22；feature branch 代码尚未部署。真实 AI OK 探针尚未运行。
+
+### 下一轮从这里继续
+1. 先取得 Owner 对开发 Worker 部署 feature branch 新代码的单独确认，再进行部署。
+2. 部署后重测 `/healthz`，再使用 Owner-only API `POST /api/admin/ai/test` 发送不含人物数据的通用 OK 消息。
+3. Tigris 按独立验收手册先只读核对 Bucket 设置；没有确认 Snapshot/Fork/Soft Delete/Object Lock/Legal Hold 状态前，不做任何写入或删除。
+4. 匿名拒绝测试待完成；公开分享问卷是核心流程，不能通过整站公开或关闭 Access 来绕过。

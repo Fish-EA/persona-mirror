@@ -414,3 +414,14 @@
 - 此变更仅打开 Worker 的临时主机名，不代表分支新代码已部署。当前 100% 流量仍在 Dashboard 创建的 Version 22（`47368013-9569-4391-bce7-a597cc6f8288`）。
 - 外部无登录 HTTP 探测未能由本次工具完成，不能宣称已实测登录跳转/拒绝结果。下一步应由 Owner 浏览器访问入口，完成 Access 登录和未认证拒绝验证；再评估是否部署已通过 CI 的开发分支代码。
 - Preview、正式域名、DNS、Worker Routes 均未打开或修改。
+
+
+### Owner 浏览器健康检查已通过（2026-12-27）
+
+- Owner 在手机浏览器访问临时 workers.dev 的 `/healthz` 并成功收到 HTTP JSON 响应。
+- 可见结果：`ok=true`、`database=connected`、`objectStorage.configured=true`、`provider=tigris`、`reason=null`、`adminApi=cloudflare_access_and_email_allowlist_required`。
+- 这证明当前浏览器会话可以通过现有 Worker Access 到达健康检查路由，且当前活动版本可以连接 D1。
+- `objectStorage.configured=true` 只代表 Worker 识别到 Tigris 配置，不证明真实 Bucket 连通性、对象 PUT/GET、版本枚举或删除/purge。
+- 这张截图没有证明匿名无会话请求会被拒绝；该负向测试仍待做。当前活动代码仍是 Dashboard 产生的 Version 22，尚未部署 feature branch 新代码。
+
+下一步：先取得部署 feature branch 新代码到开发 Worker 的单独确认；部署后用当前 Owner-only 临时入口测试健康检查与 `POST /api/admin/ai/test` 纯 OK 探针，再独立进行 Tigris 真实 Bucket 只读预检。公开分享路径的路径级 Access 设计仍需在向参与者开放前完成。

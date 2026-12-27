@@ -461,3 +461,18 @@
 2. 用无登录会话验证请求被 Access 拦截；不要把密钥或 Access token 发到对话。
 3. 验证完成后，再决定是否将 feature branch 当前代码部署到开发 Worker。
 4. 后续仍需先确保公开分享路径与后台 Owner-only 路径正确分流，再对参与者开放使用。
+
+
+## Owner 浏览器健康检查结果（2026-12-27）
+
+- 用户提供手机浏览器截图，打开临时 workers.dev 的 `/healthz` 后收到 JSON：`ok=true`、`database=connected`、`objectStorage.configured=true`、`provider=tigris`、`reason=null`、`adminApi=cloudflare_access_and_email_allowlist_required`。
+- 当前 Owner 浏览器会话能够访问开发 Worker 健康检查；D1 在当前运行版本上报告 connected。
+- `objectStorage.configured=true` 只说明 Worker 识别到 Tigris 配置；不能当作 Tigris API / Bucket 上传、下载、版本列举或真实删除验收通过。
+- 截图不包含匿名会话测试，因此“未登录请求被 Access 拒绝”仍未验证。
+- 当前活动 Worker 仍是 Dashboard 产生的 Version 22；feature branch 代码尚未部署，因此不能据此声称真实 AI 连接探针已可用。
+
+### 下一步
+1. 单独确认后，将 feature branch 最新代码部署到开发 Worker。
+2. 部署后通过 Owner-only 临时入口再验健康检查，并调用 `POST /api/admin/ai/test` 进行无人物资料的纯 OK 探针。
+3. 按 Tigris 手册先做 Bucket 只读预检，之后才考虑随机合成前缀对象验收。
+4. 正式域名、DNS 和参与者公开入口仍保持未开放，先完成路径级 Access 设计。
