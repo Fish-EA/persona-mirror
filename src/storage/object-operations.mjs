@@ -10,6 +10,12 @@ function normalizedContentType(value) {
   return String(value || "").trim().toLowerCase().split(";")[0].trim();
 }
 
+function timeoutSignal(timeoutMs) {
+  return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(timeoutMs)
+    : undefined;
+}
+
 function decodeXmlEntities(value) {
   return String(value || "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, entity) => {
     const normalized = entity.toLowerCase();
@@ -105,7 +111,7 @@ function isSoftDeleteUnavailable(error) {
 
 async function signedBucketRequest({
   env, method = "GET", queryParams = [], additionalHeaders = {},
-  fetchImpl = fetch, now = new Date(),
+  fetchImpl = fetch, now = new Date(), timeoutMs = 30_000,
 }) {
   const signed = await createPresignedObjectUrl({
     env,
@@ -116,12 +122,15 @@ async function signedBucketRequest({
     expiresInSeconds: 120,
     now,
   });
-  return fetchImpl(signed.url, { method, headers: signed.headers, redirect: "manual" });
+  return fetchImpl(signed.url, {
+    method, headers: signed.headers, redirect: "manual",
+    signal: timeoutSignal(timeoutMs),
+  });
 }
 
 async function signedObjectRequest({
   env, method = "DELETE", objectKey, queryParams = [], additionalHeaders = {},
-  fetchImpl = fetch, now = new Date(),
+  fetchImpl = fetch, now = new Date(), timeoutMs = 30_000,
 }) {
   const signed = await createPresignedObjectUrl({
     env,
@@ -132,7 +141,10 @@ async function signedObjectRequest({
     expiresInSeconds: 120,
     now,
   });
-  return fetchImpl(signed.url, { method, headers: signed.headers, redirect: "manual" });
+  return fetchImpl(signed.url, {
+    method, headers: signed.headers, redirect: "manual",
+    signal: timeoutSignal(timeoutMs),
+  });
 }
 
 async function bestEffortDelete({ env, objectKey, fetchImpl, now }) {
@@ -431,6 +443,7 @@ export async function uploadAndVerifyObject({
   try {
     putResponse = await fetchImpl(put.url, {
       method: "PUT", headers: put.headers, body, redirect: "manual",
+      signal: timeoutSignal(15 * 60 * 1000),
     });
   } catch {
     await bestEffortDelete({ env, objectKey, fetchImpl, now });
@@ -451,7 +464,9 @@ export async function uploadAndVerifyObject({
   });
   let headResponse;
   try {
-    headResponse = await fetchImpl(head.url, { method: "HEAD", redirect: "manual" });
+    headResponse = await fetchImpl(head.url, {
+      method: "HEAD", redirect: "manual", signal: timeoutSignal(30_000),
+    });
   } catch {
     await bestEffortDelete({ env, objectKey, fetchImpl, now });
     return { ok: false, stage: "head", error: "storage_verification_unavailable" };
