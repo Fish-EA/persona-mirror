@@ -847,6 +847,11 @@ export const ADMIN_JS = String.raw`(() => {
   }
 
   async function openPerson(id) {
+    // Drop the previous person's answer sheet before even starting the next detail request.
+    state.submissionRequestId += 1;
+    state.submissions = [];
+    state.submissionQuestionLabels = {};
+    state.submissionLoading = false;
     try {
       const result = await api("/api/admin/people/" + encodeURIComponent(id));
       state.activePerson = result.person;
