@@ -425,3 +425,25 @@
 - 这张截图没有证明匿名无会话请求会被拒绝；该负向测试仍待做。当前活动代码仍是 Dashboard 产生的 Version 22，尚未部署 feature branch 新代码。
 
 下一步：先取得部署 feature branch 新代码到开发 Worker 的单独确认；部署后用当前 Owner-only 临时入口测试健康检查与 `POST /api/admin/ai/test` 纯 OK 探针，再独立进行 Tigris 真实 Bucket 只读预检。公开分享路径的路径级 Access 设计仍需在向参与者开放前完成。
+
+
+### 开发 Worker 部署授权与执行结果（2026-12-27）
+
+- Owner 已明确授权将当前 `feature/cloud-foundation` 代码部署到开发 Worker `persona-mirror-dev-api`；授权范围不包括正式域名、DNS、Preview URLs 或公开参与者入口。
+- 最新代码提交 `a9913d35a063aecbe27aee99ccb594d11f2c6c72` 对应 GitHub Actions run `52060073728` completed / success：163 项测试、独立 HTML build、Worker build、Cloudflare deploy dry-run 全部通过。已生成 1 天保留期的 `cloudflare-worker-build` 产物。
+- 为保持 Owner 临时入口，开发配置已设 `workersDev: true`、`previewUrls: false`。线上 Worker 当前 D1 UUID、9 个 Secret binding（含 `SOULPRINT_API_KEY`）及 5 分钟 Cron 已只读核对。
+- **本轮实际部署未完成。** 当前执行环境不能将本地 575,396-byte 预构建 Worker bundle 无损传入 Cloudflare multipart upload；Cloudflare connector 也不能读取本地容器文件。拼接校验发现传输内容不完整，因此没有发出上传请求。进一步只读检查发现账户中没有该 Worker 的 Cloudflare Builds 配置或触发器，无法直接触发 Git 集成构建。
+- 因此开发 Worker 流量仍为 Dashboard 产生的 Version 22（`47368013-9569-4391-bce7-a597cc6f8288`），Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0`，100%。没有新 Version、没有流量切换、没有 AI 网络探针。
+- 这不是缺少 Owner 授权，也不是 CI 失败；是当前工具会话的本地构建产物传输/部署执行能力阻塞。下一步须在有仓库工作目录的终端执行项目固定 Cloudflare CLI，或建立安全的 GitHub Actions 部署作业；Cloudflare API Key 不能发到聊天。
+
+推荐的 Owner 本地仓库部署步骤（在确认已登录目标 Cloudflare 账户的仓库终端执行）：
+
+```sh
+git checkout feature/cloud-foundation
+git pull --ff-only
+npm ci
+npm run build:worker
+npx cf deploy --prebuilt
+```
+
+部署后先确认 Worker Version / Deployment 与绑定，再由 Owner 浏览器重测 `/healthz`，最后运行不含人物资料的 `POST /api/admin/ai/test` 纯 OK 探针。正式域名和参与者公开访问仍需单独验收。

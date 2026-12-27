@@ -588,3 +588,36 @@ Worker 逻辑与测试 CI：run 52031048476，completed / success；测试与独
 2. 部署后重测 `/healthz`，再使用 Owner-only API `POST /api/admin/ai/test` 发送不含人物数据的通用 OK 消息。
 3. Tigris 按独立验收手册先只读核对 Bucket 设置；没有确认 Snapshot/Fork/Soft Delete/Object Lock/Legal Hold 状态前，不做任何写入或删除。
 4. 匿名拒绝测试待完成；公开分享问卷是核心流程，不能通过整站公开或关闭 Access 来绕过。
+
+
+## 最新交接：部署授权已取得，但部署操作受工具传输能力阻塞（2026-12-27）
+
+### 授权
+- 用户已明确授权将当前 `feature/cloud-foundation` 开发分支部署到 Cloudflare 开发 Worker `persona-mirror-dev-api`。
+- 授权范围不包括正式域名 `fishe.qzz.io`、DNS、Preview URLs、正式发布或公开参与者入口。
+
+### 部署前验证
+- 分支代码提交：`a9913d35a063aecbe27aee99ccb594d11f2c6c72`。
+- GitHub Actions：`52060073728` completed / success，163 项测试、独立 HTML、Worker 构建与 `cf deploy --prebuilt --dry-run` 全部成功。
+- Worker 构建产物 `cloudflare-worker-build` 已生成，保留 1 天；bundle 原始大小 575,396 bytes。
+- 配置已确保 `workersDev: true`、`previewUrls: false`。线上 D1 UUID `a3f4a68f-6804-497a-8ae2-e62051468ced`、9 个 Secret binding（含 `SOULPRINT_API_KEY`）和 Cron `*/5 * * * *` 已只读核对。
+- Cloudflare Builds API 返回该 Worker 无 Build configuration（12040），触发器列表为空。
+
+### 执行结果（必须如实陈述）
+- **未部署**：当前执行会话无法把本地 575,396-byte bundle 无损传输给 Cloudflare multipart upload；一次上传准备长度检查失败，且请求在校验之前被阻止，没有发出上传请求。
+- 当前 Cloudflare 100% 流量仍指向 Dashboard Secret 更新生成的 Version 22：`47368013-9569-4391-bce7-a597cc6f8288`；Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0`。
+- 没有新 Worker Version，没有流量切换；没有 AI OK 探针、真实 Tigris 对象操作或公开问卷 E2E。
+- 这不是缺少用户授权或 CI 未通过；是当前工具会话不能直接使用本地仓库构建产物和固定 `cf` CLI。不要用旧版 Wrangler、手工片段或不完整的脚本上传冒险替代。
+
+### 下一次操作
+在已登录目标 Cloudflare 账户的仓库终端，对 `feature/cloud-foundation` 执行：
+
+```sh
+git checkout feature/cloud-foundation
+git pull --ff-only
+npm ci
+npm run build:worker
+npx cf deploy --prebuilt
+```
+
+成功后先复核活动 Version / Deployment、D1/Secret bindings、5 分钟 Cron 与 Owner-only Access；再测 `/healthz` 和无人物资料的 `POST /api/admin/ai/test`。正式域名与公开参与者访问继续单独审批。

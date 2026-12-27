@@ -476,3 +476,27 @@
 2. 部署后通过 Owner-only 临时入口再验健康检查，并调用 `POST /api/admin/ai/test` 进行无人物资料的纯 OK 探针。
 3. 按 Tigris 手册先做 Bucket 只读预检，之后才考虑随机合成前缀对象验收。
 4. 正式域名、DNS 和参与者公开入口仍保持未开放，先完成路径级 Access 设计。
+
+
+## 开发 Worker 部署授权与当前阻塞（2026-12-27）
+
+- 用户已明确授权部署 `feature/cloud-foundation` 到 `persona-mirror-dev-api`。授权仅限开发 Worker，不含正式域名/DNS/Preview/公开参与者入口。
+- 最新代码提交 `a9913d35a063aecbe27aee99ccb594d11f2c6c72` 的 Actions run `52060073728` success：163/163 tests、HTML build、Worker build、CF deploy dry-run 均通过；1 天保留期 Worker artifact 已生成。
+- `cloudflare.config.ts` 设 `workersDev: true`、`previewUrls: false`。线上已只读核对 D1 UUID、9 个 Secret binding（包括 `SOULPRINT_API_KEY`）及 `*/5 * * * *` Cron。
+- **部署未完成**：工具执行环境不能将本地 575,396-byte bundle 无损传给 Cloudflare multipart upload；完整性检查发现上传准备数据不完整，未向 Cloudflare 发起上传。Cloudflare account 也没有此 Worker 的 Builds configuration 或 triggers，不能从现有 GitHub integration 触发部署。
+- 线上仍是 Version 22 `47368013-9569-4391-bce7-a597cc6f8288`，Deployment `ff237e8a-0fdd-4895-b091-d308fcf005e0` 以 100% 流量运行；未上传新版本、未切流、未运行 AI 探针。workers.dev 保持开启、Preview 关闭，Owner-only Worker-level Access 未变。
+- 阻塞属于当前执行环境不能传输本地 bundle/不能运行本地固定 `cf` CLI，不是授权或 CI 问题；不使用旧版 Wrangler 或不完整脚本绕行。
+
+### 建议完成方式
+
+Owner 在目标仓库工作目录（分支 `feature/cloud-foundation`）且已登录目标 Cloudflare 账户的终端执行：
+
+```sh
+git checkout feature/cloud-foundation
+git pull --ff-only
+npm ci
+npm run build:worker
+npx cf deploy --prebuilt
+```
+
+部署后重新读取 Worker Version、Deployment、D1/Secret bindings 和 Cron，再重测 `/healthz`；确认后才运行无人物资料的 AI OK 探针。任何 Cloudflare API token 都不得粘贴到聊天。
