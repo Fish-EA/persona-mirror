@@ -148,7 +148,7 @@
 - Tigris 模块实现人物前缀对象列表、Snapshot 版本 / delete marker 处理、Soft Delete 独立枚举与 purge、分批 Cron 续跑；Fork、权限拒绝、不完整响应和异常状态 fail closed。
 - D1 清理在 Tigris 对象视图全部处理完成后，使用一个 batch 事务按依赖顺序清除人物关联数据；提交前核对所有登记 object key 是否属于该人物前缀，不匹配就暂停并保留 pending。
 - Owner 管理 UI 已加入清理范围提示、二次确认与输入确认短语、pending 状态、编辑/导入/证据操作冻结，以及手动状态刷新。
-- 最新 Actions run `52034715127` 对应分支 HEAD `338fc1581fd7880b1e02ed6ff98d12bc1c8259b0`，completed / success；120/120 tests pass，独立 HTML build success。UI 检查为静态脚本断言/语法解析/HTML/CSS 结构检查，不是浏览器 E2E。
+- 运行时代码验证基准 commit `49cfc9bef18034967e18a7baf3b3c61d90d1eff6` 的 Actions run `52035474973` completed / success；120/120 tests pass，独立 HTML build success。UI 检查为静态脚本断言/语法解析/HTML/CSS 结构检查，不是浏览器 E2E。
 
 **仍未完成 / 不可对真实人物宣称已可用：**
 - 真实 D1 仍只应用 migrations 0001–0005；0006 仅在开发分支，尚未 apply。
